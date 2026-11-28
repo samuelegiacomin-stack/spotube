@@ -101,6 +101,7 @@ import org.spotube.spotube.core.ui.misc.SkeletonTree
 import org.spotube.spotube.core.ui.misc.uniqueLazyKeys
 import org.spotube.spotube.core.ui.misc.TextWithShimmer
 import org.spotube.spotube.core.ui.misc.shimmerApply
+import org.spotube.spotube.PlatformType
 import org.spotube.spotube.getPlatform
 import org.spotube.spotube.isDesktop
 import org.spotube.spotube.modules.shell.LocalAppShellBottomInset
@@ -269,9 +270,17 @@ fun TrackList(
     val useDropdownForOptions = isDesktop && !isCompact
 
     val trackRow: @Composable (Int, MetadataTrack) -> Unit = { displayedIndex, track ->
-        QueueSwipeRow(onEnqueue = if (isSelectionMode || isJamGuest) null else {
-            { onTrackOptionsAction(track, TrackOptionsAction.AddToQueue) }
-        }) {
+        val options = trackOptionsState(track)
+        QueueSwipeRow(
+            enabled = getPlatform().type == PlatformType.IOS && !isSelectionMode && !isJamGuest,
+            onEnqueue = { onTrackOptionsAction(track, TrackOptionsAction.AddToQueue) },
+            onPlayNext = { onTrackOptionsAction(track, TrackOptionsAction.PlayNext) },
+            onSaveFavorite = {
+                if (!options.isFavorite) onTrackOptionsAction(track, TrackOptionsAction.SaveFavorite)
+            },
+            onSaveToPlaylist = { onTrackOptionsAction(track, TrackOptionsAction.AddToPlaylist) },
+            isFavorite = options.isFavorite,
+        ) {
             TrackListRow(
                 index = displayedIndex + 1,
                 track = track,
@@ -319,7 +328,7 @@ fun TrackList(
                         action
                     )
                 },
-                trackOptionsState = trackOptionsState(track),
+                trackOptionsState = options,
                 isInJam = isInJam,
                 isJamGuest = isJamGuest,
                 onShowOptionsClick = { selectedTrackForOptions = track },

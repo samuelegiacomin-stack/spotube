@@ -209,6 +209,7 @@ class PlayerOptionsViewModel(
                         .firstOrNull { it.track.id == track.id }
                         ?.let { audioPlayerQueue.removeFromQueue(it) }
                     TrackOptionsAction.AddToJam -> remotePlaybackController.addTrackToJam(track)
+                    TrackOptionsAction.SaveFavorite -> savedTracksRepository.saveTracks(listOf(track.id))
                     TrackOptionsAction.ToggleFavorite -> {
                         if (track.id in savedTracksRepository.savedTracksIdsFlow.value) {
                             savedTracksRepository.removeSavedTracks(listOf(track.id))

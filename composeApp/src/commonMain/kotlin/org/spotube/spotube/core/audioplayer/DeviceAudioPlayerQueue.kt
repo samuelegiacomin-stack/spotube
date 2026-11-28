@@ -261,9 +261,7 @@ class DeviceAudioPlayerQueue(
         }
         entryByMediaUrl.update { it + entriesByUrl(resolved) }
 
-        mediaItems.forEach { mediaItem ->
-            audioPlayer.insertMediaItemAtNextIndex(mediaItem)
-        }
+        audioPlayer.insertMediaItemsAtNextIndex(mediaItems)
 
         persistQueueStateIfReady()
         logger.d { "All entries added after current successfully" }
@@ -445,8 +443,14 @@ class DeviceAudioPlayerQueue(
             if (audioPlayer.currentMediaItemFlow.value?.url != requestedMedia ||
                 currentCollectionEntryState.value != requestedCollection || endlessPlaybackSuppressed ||
                 expandingSeed.value != null) return
-            addAllToQueue(newEntries)
+            val resolved = resolveMediaItems(newEntries)
+            if (audioPlayer.currentMediaItemFlow.value?.url != requestedMedia ||
+                currentCollectionEntryState.value != requestedCollection || endlessPlaybackSuppressed ||
+                expandingSeed.value != null) return
+            entryByMediaUrl.update { it + entriesByUrl(resolved) }
+            audioPlayer.appendAutomaticMediaItems(resolved.map { it.first })
             audioPlayer.continueAfterQueueEnd(requestedMedia)
+            persistQueueStateIfReady()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {
@@ -481,17 +485,23 @@ class DeviceAudioPlayerQueue(
             return
         }
 
-        val restored = resolveMediaItems(withLocalCovers(state.entries))
+        val restoredByIndex = withLocalCovers(state.entries).mapIndexedNotNull { index, entry ->
+            entry.toMediaItem()?.let { index to (it to entry) }
+        }
+        val restored = restoredByIndex.map { it.second }
         if (restored.isEmpty()) {
             logger.w { "restorePersistedState: all entries had blank urls" }
             return
         }
         val mediaItems = restored.map { it.first }
         entryByMediaUrl.value = entriesByUrl(restored)
-        val normalizedStartPosition = state.currentIndex.coerceIn(0, mediaItems.lastIndex)
-        logger.d { "Loading restored playlist with normalized start position: ${state.currentIndex} -> $normalizedStartPosition" }
-        if (state.shuffleEnabled) audioPlayer.loadShuffled(mediaItems, false, normalizedStartPosition)
-        else audioPlayer.load(mediaItems, autoPlay = false, startPosition = normalizedStartPosition)
+        val indices = restoredByIndex.withIndex().associate { (index, restored) -> restored.first to index }
+        val normalizedStartPosition = indices[state.currentIndex]
+            ?: state.currentIndex.coerceIn(0, mediaItems.lastIndex)
+        audioPlayer.restoreQueue(PlaybackQueueSnapshot(
+            mediaItems, normalizedStartPosition, state.shuffleEnabled,
+            state.priorityIndices.mapNotNull(indices::get),
+        ))
         logger.i { "Persisted state restored successfully" }
     }
 
@@ -569,7 +579,9 @@ class DeviceAudioPlayerQueue(
                 currentIndex = normalizedCurrentIndex,
                 currentCollectionEntry = currentCollectionEntryState.value,
                 collectionHistory = collectionHistoryState.value,
-                shuffleEnabled = snapshot.shuffled)
+                shuffleEnabled = snapshot.shuffled,
+                priorityIndices = snapshot.priorityIndices,
+            )
         )
     }
 

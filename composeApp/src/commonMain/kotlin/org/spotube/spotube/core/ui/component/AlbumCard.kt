@@ -43,7 +43,8 @@ fun AlbumCard(
     playbackHelper: CollectionPlaybackHelper = koinInject(),
     navigationCommands: NavigationCommands = koinInject(),
     remotePlaybackController: RemotePlaybackController = koinInject(),
-    listMode: Boolean = false
+    listMode: Boolean = false,
+    onSelected: () -> Unit = {},
 ) {
     val currentCollectionEntry by audioPlayerQueue.currentCollectionEntryFlow.collectAsStateWithLifecycle()
     val busyCollections by remotePlaybackController.busyCollections.collectAsStateWithLifecycle()
@@ -55,9 +56,11 @@ fun AlbumCard(
         imageURL = album.thumbnails.firstOrNull()?.url,
         isPlaying = currentCollectionEntry?.id == album.id,
         onClick = {
+            onSelected()
             navigationCommands.navigateTo(Routes.Album(album.id))
         },
         onPlay = {
+            onSelected()
             if (currentCollectionEntry?.id == album.id) return@PlayableCard
             remotePlaybackController.requestCollectionPlay(
                 RemoteCollectionType.Album,

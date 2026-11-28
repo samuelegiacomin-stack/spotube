@@ -44,6 +44,11 @@ class LocalFolderViewModel(
         viewModelScope.launch { audioPlayerQueue.addToQueue(track.toQueueEntry()) }
     }
 
+    fun playTrackNext(trackPath: String) {
+        val track = tracks().firstOrNull { it.path == trackPath } ?: return
+        viewModelScope.launch { audioPlayerQueue.addAllAfterCurrent(listOf(track.toQueueEntry())) }
+    }
+
     private fun tracks(): List<LocalMediaTrack> =
         state.value.currentFolder?.tracks.orEmpty()
 

@@ -96,7 +96,7 @@ import org.spotube.spotube.core.jam.JamRole
 import org.spotube.spotube.core.jam.JamRoomService
 import org.spotube.spotube.core.navigation.NavigationCommands
 import org.spotube.spotube.core.navigation.Routes
-import org.spotube.spotube.core.ui.component.coverTrackSwipe
+import org.spotube.spotube.core.ui.component.CoverSwipeContent
 import org.spotube.spotube.getPlatform
 import org.spotube.spotube.modules.lyrics.LyricsViewModel
 import org.spotube.spotube.modules.lyrics.SyncedLyricsList
@@ -311,23 +311,19 @@ fun AppExpandedPlayer(
                         .padding(top = 20.dp, bottom = 24.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    val swipe = if (!isJamGuest && getPlatform().type == PlatformType.IOS) {
-                        Modifier.coverTrackSwipe(onLeft = ::onSkipNext, onRight = ::onSkipPrevious)
-                    } else Modifier
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(0.84f)
-                            .aspectRatio(1f)
-                            .then(albumArtModifier)
-                            .then(swipe)
-                            .clip(if (illustrated) AppTheme.shapes.large else RoundedCornerShape(22.dp))
-                            .background(AppTheme.colors.surfaceContainerHighest)
-                    ) {
+                    val swipeEnabled = !isJamGuest && getPlatform().type == PlatformType.IOS
+                    CoverSwipeContent(
+                        onNext = if (swipeEnabled) ::onSkipNext else null,
+                        onPrevious = if (swipeEnabled) ::onSkipPrevious else null,
+                        modifier = Modifier.fillMaxWidth(0.84f).aspectRatio(1f).then(albumArtModifier),
+                    ) { motion ->
                         AsyncImage(
                             model = coverModel,
                             contentDescription = playerUiState.title,
-                            modifier = Modifier.fillMaxSize(),
-                            contentScale = ContentScale.Crop
+                            modifier = motion.fillMaxSize()
+                                .clip(if (illustrated) AppTheme.shapes.large else RoundedCornerShape(22.dp))
+                                .background(AppTheme.colors.surfaceContainerHighest),
+                            contentScale = ContentScale.Crop,
                         )
                     }
                 }

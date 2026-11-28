@@ -29,6 +29,7 @@ import org.spotube.spotube.core.jam.JamRoomService
 import org.spotube.spotube.core.playback.CollectionPlaybackHelper
 import org.spotube.spotube.modules.blacklist.BlacklistRepository
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -43,6 +44,10 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.spotube.spotube.PlatformType
+import org.spotube.spotube.getPlatform
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import org.spotube.spotube.core.i18n.getPluralString
@@ -122,6 +127,7 @@ class RemotePlaybackController(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val audioPlayer: AudioPlayerInterface by inject()
     private var pendingLocalPlay: Job? = null
+    private val manualTrackQueueLock = Mutex()
 
     private val _pendingRequest = MutableStateFlow<PlaybackDestinationRequest?>(null)
     val pendingRequest: StateFlow<PlaybackDestinationRequest?> = _pendingRequest.asStateFlow()
@@ -298,9 +304,13 @@ class RemotePlaybackController(
             ?.let { CollectionPlaybackKey(it.type, it.id, it.action, it.shuffle) }
         if (busyKey != null && busyKey in _busyCollections.value) return
         busyKey?.let { key -> _busyCollections.update { it + key } }
-        val job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+        val queueingTrack = getPlatform().type == PlatformType.IOS &&
+            request is PlaybackDestinationRequest.Track && request.action != PlaybackDestinationAction.Play
+        val start = if (queueingTrack) CoroutineStart.UNDISPATCHED else CoroutineStart.LAZY
+        val job = scope.launch(start = start) {
             try {
-                executeLocallyNow(request)
+                if (queueingTrack) manualTrackQueueLock.withLock { executeLocallyNow(request) }
+                else executeLocallyNow(request)
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 logger.e(e) { "Failed to play ${request.title} locally" }
@@ -384,10 +394,12 @@ class RemotePlaybackController(
                     }
 
                     PlaybackDestinationAction.PlayNext -> {
-                        val queue = audioPlayerQueue.getQueue()
-                        queue.find { candidate ->
-                            (candidate as? QueueEntry.StreamingTrack)?.track?.matchesTrack(request.track) == true
-                        }?.let { audioPlayerQueue.removeFromQueue(it) }
+                        if (getPlatform().type != PlatformType.IOS) {
+                            val queue = audioPlayerQueue.getQueue()
+                            queue.find { candidate ->
+                                (candidate as? QueueEntry.StreamingTrack)?.track?.matchesTrack(request.track) == true
+                            }?.let { audioPlayerQueue.removeFromQueue(it) }
+                        }
                         audioPlayerQueue.addAllAfterCurrent(listOf(entry))
                     }
                 }

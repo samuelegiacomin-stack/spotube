@@ -52,10 +52,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.painter.BitmapPainter
@@ -135,7 +138,7 @@ internal fun AppearanceStyle.illustratedPlayerArt(): IllustratedPlayerArt? = whe
     AppearanceStyle.TORMENTIL -> IllustratedPlayerArt(
         this, Res.drawable.player_forest_scene, Res.drawable.player_fox_peek, Res.drawable.player_fox_hang,
         Res.drawable.player_fox_rest, Res.drawable.player_fox_sit,
-        frames = IllustratedMascotFrames(Res.drawable.player_fox_frames, idleCount = 60, reactionCount = 64),
+        frames = IllustratedMascotFrames(Res.drawable.player_fox_frames, idleCount = 60, reactionCount = 66),
         landingX = .74f, landingY = .89f, hangingHeight = 150.dp, restWidthFraction = .37f,
     )
     AppearanceStyle.BLUE_POND -> IllustratedPlayerArt(
@@ -333,7 +336,7 @@ internal fun IllustratedPlayerOverlay(
             lastReaction = request
             reaction.snapTo(0f)
             reaction.animateTo(
-                1f, tween(frameSequence?.reactionMillis ?: 1480, easing = LinearEasing)
+                1f, tween(frameSequence?.reactionMillis ?: 1720, easing = LinearEasing)
             )
         }
     }
@@ -391,10 +394,10 @@ internal fun IllustratedPlayerOverlay(
         val impact = if (isBerry) .40f else .58f
         val drop = (elapsed / impact).coerceIn(0f, 1f)
         val settle = ((elapsed - .72f) / .28f).coerceIn(0f, 1f)
-        if (art.ripple != Color.Unspecified) {
+        if (!isBerry && art.ripple != Color.Unspecified) {
             val ripple = ((elapsed - impact + .04f) / .33f).coerceIn(0f, 1f)
             if (ripple > 0f && ripple < 1f) {
-                drawLandingRipple(Offset(restX, groundY), restWidth, ripple, art.ripple, art.splash)
+                drawLandingRipple(Offset(restX, groundY), restWidth, ripple, art.ripple)
             }
         }
         if (drop < 1f) {
@@ -408,23 +411,10 @@ internal fun IllustratedPlayerOverlay(
             paintPose(hanging, x, y, poseHeight, 1f - changePose)
             paintPose(arrival, x, y, poseHeight, changePose)
         } else if (isBerry) {
-            val touched = reaction.value < 1f
-            val splashTime = if (touched) reaction.value else elapsed
-            val diveStart = if (touched) .12f else impact
-            val surfaceStart = if (touched) .42f else .61f
-            val dive = ((splashTime - diveStart) / .16f).coerceIn(0f, 1f)
-            val surface = ((splashTime - surfaceStart) / (1f - surfaceStart)).coerceIn(0f, 1f)
-            val rise = surface * surface * (3f - 2f * surface)
-            val submerged = (dive - rise).coerceIn(0f, 1f)
-            if (touched) {
-                val ripple = ((splashTime - .16f) / .44f).coerceIn(0f, 1f)
-                if (ripple > 0f && ripple < 1f) {
-                    drawLandingRipple(Offset(restX, groundY), restWidth, ripple, art.ripple, art.splash)
-                }
-            }
-            clipRect(bottom = groundY - restHeight * .06f) {
-                paintPose(rest, restX, groundY + restHeight * submerged, restHeight, 1f)
-            }
+            val tapped = reaction.value < 1f
+            val phase = if (tapped) reaction.value else ((elapsed - impact) / (1f - impact)).coerceIn(0f, 1f)
+            drawBerryInMilk(rest, Offset(restX, groundY), restWidth, restHeight, phase, tapped,
+                art.ripple, art.splash)
         } else {
             val squash = 1f - .19f * sin(PI.toFloat() * ((elapsed - .58f) / .14f).coerceIn(0f, 1f))
             if (settle < 1f) paintPose(arrival, restX, groundY, arrivalHeight * squash, 1f - settle)
@@ -458,7 +448,7 @@ private fun DrawScope.paintPose(painter: Painter, x: Float, ground: Float, heigh
     }
 }
 
-private fun DrawScope.drawLandingRipple(center: Offset, width: Float, age: Float, tint: Color, droplets: Color) {
+private fun DrawScope.drawLandingRipple(center: Offset, width: Float, age: Float, tint: Color) {
     val radius = width * (.28f + age * .55f)
     val opacity = (1f - age) * .85f
     drawOval(
@@ -467,9 +457,85 @@ private fun DrawScope.drawLandingRipple(center: Offset, width: Float, age: Float
         size = Size(radius * 2f, radius * .44f),
         style = Stroke(max(1f, 2.dp.toPx() * (1f - age))),
     )
-    if (droplets != Color.Unspecified) {
-        val splash = Offset(radius * .8f, -sin(age * PI.toFloat()) * width * .28f)
-        drawCircle(droplets.copy(alpha = opacity), 3.dp.toPx(), center + splash)
-        drawCircle(droplets.copy(alpha = opacity), 2.dp.toPx(), center + Offset(-splash.x, splash.y))
+}
+
+private fun smoothMotion(value: Float): Float {
+    val progress = value.coerceIn(0f, 1f)
+    return progress * progress * (3f - 2f * progress)
+}
+
+private fun DrawScope.drawBerryInMilk(
+    berry: Painter,
+    center: Offset,
+    width: Float,
+    height: Float,
+    phase: Float,
+    tapped: Boolean,
+    rippleTint: Color,
+    milk: Color,
+) {
+    val diveAt = if (tapped) .23f else 0f
+    val splashAge = ((phase - diveAt) / .47f).coerceIn(0f, 1f)
+    val leap = if (tapped && phase < diveAt) sin(PI.toFloat() * phase / diveAt) else 0f
+    val sink = smoothMotion((phase - diveAt) / .135f)
+    val rise = smoothMotion((phase - diveAt - .17f) / (.83f - diveAt))
+    val depth = (sink - rise).coerceIn(0f, 1f)
+    val ground = center.y + height * (1.12f * depth - .22f * leap)
+    val x = center.x + width * (.13f * depth - .07f * leap)
+    val tilt = -19f * leap + 31f * depth
+    val splash = sin(PI.toFloat() * splashAge) * (1f - splashAge)
+
+    if (splashAge > 0f && splashAge < 1f) {
+        drawLandingRipple(center, width * 1.36f, splashAge, rippleTint)
+        drawLandingRipple(center, width * .91f, splashAge, milk)
+    }
+
+    // The illustrated surface passes in front of the fruit, with a moving meniscus at impact.
+    val waterline = center.y + height * .035f
+    val surface = Path().apply {
+        moveTo(0f, 0f)
+        lineTo(size.width, 0f)
+        lineTo(size.width, waterline)
+        lineTo(center.x + width, waterline)
+        cubicTo(center.x + width * .36f, waterline - height * .13f * splash,
+            center.x + width * .16f, waterline + height * .08f * splash, center.x, waterline)
+        cubicTo(center.x - width * .30f, waterline - height * .10f * splash,
+            center.x - width * .68f, waterline + height * .08f * splash,
+            center.x - width, waterline)
+        lineTo(0f, waterline)
+        close()
+    }
+    if (depth < .98f) {
+        clipPath(surface) {
+            rotate(tilt, Offset(x, ground - height * .58f)) {
+                paintPose(berry, x, ground, height, 1f)
+            }
+        }
+    }
+    if (splash > 0f) {
+        val lip = Path().apply {
+            moveTo(center.x - width * .69f, waterline)
+            quadraticTo(center.x - width * .34f, waterline - height * .39f * splash,
+                center.x - width * .08f, waterline)
+            quadraticTo(center.x + width * .24f, waterline - height * .62f * splash,
+                center.x + width * .65f, waterline)
+            quadraticTo(center.x, waterline + height * .14f * splash,
+                center.x - width * .69f, waterline)
+            close()
+        }
+        drawPath(path = lip, color = milk.copy(alpha = .76f * (1f - splashAge)))
+        for (drop in -2..2) {
+            if (drop == 0) continue
+            val distance = kotlin.math.abs(drop)
+            val start = Offset(
+                center.x + width * drop * (.19f + splashAge * .34f),
+                waterline - height * (1.09f - distance * .19f) * splash,
+            )
+            val radius = width * if (distance == 1) .045f else .028f
+            rotate(drop * 21f, start) {
+                drawOval(milk.copy(alpha = 1f - splashAge), start - Offset(radius, radius * 1.6f),
+                    Size(radius * 2f, radius * 3.2f))
+            }
+        }
     }
 }

@@ -247,19 +247,7 @@ class SavedTracksViewModel(
         viewModelScope.launch {
             when (action) {
                 is TrackOptionsAction.StartRadio -> {}
-                is TrackOptionsAction.PlayNext -> {
-                    val queue = audioPlayerQueue.getQueue()
-                    val existing = queue.find { entry ->
-                        (entry as? QueueEntry.StreamingTrack)?.track?.matchesTrack(track) == true
-                    }
-                    if (existing != null) {
-                        // Already in the local queue: move it to the next position
-                        audioPlayerQueue.removeFromQueue(existing)
-                        audioPlayerQueue.addAllAfterCurrent(listOf(QueueEntry.StreamingTrack(track = track, url = "")))
-                    } else {
-                        remotePlaybackController.requestTrackPlayNext(track)
-                    }
-                }
+                TrackOptionsAction.PlayNext -> remotePlaybackController.requestTrackPlayNext(track)
 
                 is TrackOptionsAction.AddToQueue -> {
                     remotePlaybackController.requestTrackAddToQueue(track)
@@ -276,7 +264,7 @@ class SavedTracksViewModel(
                     }?.let { audioPlayerQueue.removeFromQueue(it) }
                 }
 
-                is TrackOptionsAction.ToggleFavorite -> {}
+                TrackOptionsAction.SaveFavorite, TrackOptionsAction.ToggleFavorite -> Unit
                 is TrackOptionsAction.Download -> downloadManager.enqueue(track)
                 is TrackOptionsAction.ToggleBlacklist -> toggleTrackBlacklist(track)
                 is TrackOptionsAction.Share -> {

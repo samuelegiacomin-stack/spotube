@@ -307,19 +307,8 @@ class ArtistViewModel(
         viewModelScope.launch {
             when (action) {
                 is TrackOptionsAction.StartRadio -> {}
-                is TrackOptionsAction.PlayNext -> {
-                    val queue = audioPlayerQueue.getQueue()
-                    val existing = queue.find { entry ->
-                        (entry as? QueueEntry.StreamingTrack)?.track?.matchesTrack(track) == true
-                    }
-                    if (existing != null) {
-                        // Already in the local queue: move it to the next position
-                        audioPlayerQueue.removeFromQueue(existing)
-                        audioPlayerQueue.addAllAfterCurrent(listOf(QueueEntry.StreamingTrack(track = track, url = "")))
-                    } else {
-                        remotePlaybackController.requestTrackPlayNext(track)
-                    }
-                }
+                TrackOptionsAction.PlayNext -> remotePlaybackController.requestTrackPlayNext(track)
+
                 is TrackOptionsAction.AddToQueue -> {
                     remotePlaybackController.requestTrackAddToQueue(track)
                 }
@@ -333,6 +322,8 @@ class ArtistViewModel(
                         (entry as? QueueEntry.StreamingTrack)?.track?.matchesTrack(track) == true
                     }?.let { audioPlayerQueue.removeFromQueue(it) }
                 }
+                TrackOptionsAction.SaveFavorite -> savedTracksRepository.saveTracks(listOf(track.id))
+
                 is TrackOptionsAction.ToggleFavorite -> {
                     val savedIds = savedTrackIds.value
                     if (savedIds.contains(track.id)) {

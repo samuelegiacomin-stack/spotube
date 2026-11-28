@@ -55,17 +55,65 @@ class SingleMediaAudioPlayerTest {
         awaitCondition { player.playerStateFlow.value == PlayerState.PLAYING }
         assertEquals(listOf("b", "c"), engine.loads)
     }
-    @Test fun obsoleteExpansionCannotReplaceAnEditedQueueOrLosePausedState() = scenario { player, engine ->
+    @Test fun expansionKeepsPendingManualTracksAndDoesNotRestartPausedPlayback() = scenario { player, engine ->
         player.load(listOf(item("a")), true, 0)
         player.pause()
         player.addMediaItem(item("user-added"))
-        assertFalse(player.replacePlaylistKeepingCurrent(listOf("a"), listOf(item("a"), item("b"))))
-        assertEquals(listOf("a", "user-added"), player.playlistFlow.value.map { it.url })
-        assertTrue(player.replacePlaylistKeepingCurrent(listOf("a", "user-added"),
-            listOf(item("a"), item("user-added"), item("c"))))
+        assertFalse(player.replacePlaylistKeepingCurrent(listOf("other"), listOf(item("other"), item("b"))))
+        assertTrue(player.replacePlaylistKeepingCurrent(listOf("a"), listOf(item("a"), item("b"))))
+        assertEquals(listOf("a", "user-added", "b"), player.playlistFlow.value.map { it.url })
         assertEquals(PlayerState.PAUSED, player.playerStateFlow.value)
         assertEquals(listOf("a"), engine.loads)
     }
+
+    @Test fun manualQueuePrecedesShuffledPlaylistAndPlayNextPromotesAnEntry() = scenario { player, engine ->
+        player.loadShuffled(listOf(item("playing"), item("old1"), item("old2")), true, 0)
+        player.addMediaItems(listOf(item("A"), item("B"), item("C"), item("D")))
+        player.insertMediaItemAtNextIndex(item("D"))
+        val expected = listOf("D", "A", "B", "C")
+        assertEquals(expected, player.playlistFlow.value.drop(1).take(4).map { it.url })
+        player.shuffle(false)
+        player.shuffle(true)
+        player.restoreQueue(player.queueSnapshot())
+        assertEquals(expected, player.playlistFlow.value.drop(1).take(4).map { it.url })
+        player.play()
+        expected.forEach { url ->
+            engine.callback!!.onState(NativePlayerState.ENDED)
+            awaitCondition { player.currentMediaItemFlow.value?.url == url && player.playerStateFlow.value == PlayerState.PLAYING }
+        }
+        engine.callback!!.onState(NativePlayerState.ENDED)
+        awaitCondition { player.currentMediaItemFlow.value?.url in listOf("old1", "old2") }
+        assertTrue(player.queueSnapshot().priorityIndices.isEmpty())
+    }
+
+    @Test fun interruptionReloadsAtSavedPositionOnlyIfPlaybackWasRequested() = scenario { player, engine ->
+        player.load(listOf(item("a")), true, 0)
+        engine.callback!!.onTime(4_200)
+        player.onPlaybackEnvironmentChanged(PlaybackEnvironmentEvent.InterruptionBegan)
+        assertEquals(PlayerState.PAUSED, player.playerStateFlow.value)
+        player.onPlaybackEnvironmentChanged(PlaybackEnvironmentEvent.InterruptionResumable)
+        assertEquals(listOf("a", "a"), engine.loads)
+        assertEquals(4_200L, engine.lastLoadPositionMs)
+
+        player.pause()
+        player.onPlaybackEnvironmentChanged(PlaybackEnvironmentEvent.InterruptionBegan)
+        player.onPlaybackEnvironmentChanged(PlaybackEnvironmentEvent.InterruptionResumable)
+        assertEquals(listOf("a", "a"), engine.loads)
+        assertEquals(PlayerState.PAUSED, player.playerStateFlow.value)
+    }
+
+    @Test fun backgroundFailureRecoversWhenReturningWithoutResettingTrackPosition() = scenario { player, engine ->
+        player.load(listOf(item("a")), true, 0)
+        engine.callback!!.onTime(3_100)
+        player.onPlaybackEnvironmentChanged(PlaybackEnvironmentEvent.Background)
+        engine.callback!!.onError("transport suspended")
+        awaitCondition { player.playerStateFlow.value == PlayerState.PAUSED }
+        player.onPlaybackEnvironmentChanged(PlaybackEnvironmentEvent.Foreground)
+        assertEquals(listOf("a", "a"), engine.loads)
+        assertEquals(3_100L, engine.lastLoadPositionMs)
+        assertEquals(PlayerState.PLAYING, player.playerStateFlow.value)
+    }
+
     @Test fun automaticallyPlaysEveryLocalAndStreamingItemInOrder() = scenario { player, engine ->
         val urls = (0..19).map { if (it % 2 == 0) "/Music/My song $it.m4a" else "http://127.0.0.1/stream/$it" }
         player.load(urls.map(::item), true, 0)

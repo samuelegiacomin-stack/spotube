@@ -61,6 +61,8 @@ import org.spotube.spotube.resources.iconsax.IconsaxMusicSquareRemoveFilled
 import org.spotube.spotube.resources.iconsax.IconsaxNext
 import org.spotube.spotube.resources.iconsax.IconsaxShare
 import org.jetbrains.compose.resources.stringResource
+import org.spotube.spotube.PlatformType
+import org.spotube.spotube.getPlatform
 import spotube.composeapp.generated.resources.*
 
 sealed interface TrackOptionsAction {
@@ -70,6 +72,7 @@ sealed interface TrackOptionsAction {
     data object AddToQueue : TrackOptionsAction
     data object RemoveFromQueue : TrackOptionsAction
     data object ToggleFavorite : TrackOptionsAction
+    data object SaveFavorite : TrackOptionsAction
     data object AddToPlaylist : TrackOptionsAction
     data object Download : TrackOptionsAction
     data object ToggleBlacklist : TrackOptionsAction
@@ -273,27 +276,25 @@ internal fun buildTrackMenuItems(
     // A guest's queue is the shared jam queue — mutating it locally is not
     // allowed, so queue actions are replaced by "Add to Jam".
     if (!isJamGuest) {
-        if (!state.isInQueue && !state.isCurrentlyPlaying) {
+        val manualQueue = getPlatform().type == PlatformType.IOS
+        if (!state.isCurrentlyPlaying) {
+            val label = if (state.isInQueue && !manualQueue) Res.string.track_options_move_to_next
+                else Res.string.track_options_play_next
             add(
                 AdaptiveMenuItem(
                     icon = Iconsax.IconsaxNext,
-                    label = stringResource(Res.string.track_options_play_next),
-                    onClick = { onAction(TrackOptionsAction.PlayNext) }))
-        } else if (state.isInQueue && !state.isCurrentlyPlaying) {
-            add(
-                AdaptiveMenuItem(
-                    icon = Iconsax.IconsaxNext,
-                    label = stringResource(Res.string.track_options_move_to_next),
+                    label = stringResource(label),
                     onClick = { onAction(TrackOptionsAction.PlayNext) }))
         }
 
-        if (!state.isInQueue) {
+        if (manualQueue || !state.isInQueue) {
             add(
                 AdaptiveMenuItem(
                     icon = Iconsax.IconsaxAddSquare,
                     label = stringResource(Res.string.player_add_to_queue_content_description),
                     onClick = { onAction(TrackOptionsAction.AddToQueue) }))
-        } else {
+        }
+        if (state.isInQueue) {
             add(
                 AdaptiveMenuItem(
                     icon = Iconsax.IconsaxMusicSquareRemove,

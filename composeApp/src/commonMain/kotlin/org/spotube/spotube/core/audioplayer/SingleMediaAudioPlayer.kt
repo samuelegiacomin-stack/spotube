@@ -18,6 +18,7 @@
 package org.spotube.spotube.core.audioplayer
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -58,6 +59,9 @@ class SingleMediaAudioPlayer(
 
     private val originalPlaylist = mutableListOf<MediaItem>()
     private val currentPlaylist = mutableListOf<MediaItem>()
+    // Each manual insertion owns its MediaItem instance, even when two entries share a URL.
+    private val priorityQueue = mutableListOf<MediaItem>()
+    private val manualAdditions = mutableListOf<MediaItem>()
     private var currentIndex = -1
     private var shuffleEnabled = false
 
@@ -66,6 +70,12 @@ class SingleMediaAudioPlayer(
     private var engineHasMedia = false
     private var pendingStartMs = 0L
     private var pendingSkip: Job? = null
+    @kotlin.concurrent.Volatile
+    private var playRequested = false
+    private var interrupted = false
+    private var inBackground = false
+    private var canRetryAfterResume = false
+    private var foregroundCheck: Job? = null
 
     private val _playerState = MutableStateFlow(PlayerState.IDLE)
     private val _currentMediaItem = MutableStateFlow<MediaItem?>(null)
@@ -96,6 +106,7 @@ class SingleMediaAudioPlayer(
     private fun listenerFor(token: Long) = object : NativePlayerListener {
         override fun onState(state: NativePlayerState) {
             if (disposed || token != generation) return
+            if (!playRequested && state != NativePlayerState.IDLE && state != NativePlayerState.PAUSED) return
             when (state) {
                 NativePlayerState.IDLE -> if (!completionHandled) _playerState.tryEmit(PlayerState.IDLE)
                 NativePlayerState.OPENING,
@@ -147,18 +158,16 @@ class SingleMediaAudioPlayer(
                 lock.withLock {
                     if (disposed || token != generation) return@withLock
 
-                    // Retire the failed load before exposing Idle so Play creates new native media.
-                    generation++
-                    engineHasMedia = false
-                    pendingStartMs = _position.value.inWholeMilliseconds
-                    _bufferingPosition.value = Duration.ZERO
-                    mediaSession.update(
-                        _currentMediaItem.value,
-                        pendingStartMs / 1000.0,
-                        _duration.value.inWholeMilliseconds / 1000.0,
-                        false)
-                    _playerState.value = PlayerState.IDLE
-                    _error.tryEmit(IllegalStateException("VLC playback error: $message"))
+                    retireNativeMediaLocked()
+                    if (!playRequested || interrupted || inBackground) return@withLock
+                    if (canRetryAfterResume) {
+                        canRetryAfterResume = false
+                        resumePlaybackLocked()
+                    } else {
+                        playRequested = false
+                        _playerState.value = PlayerState.IDLE
+                        _error.tryEmit(IllegalStateException("VLC playback error: $message"))
+                    }
                 }
             }
         }
@@ -172,12 +181,102 @@ class SingleMediaAudioPlayer(
             onSeek = { seconds -> scope.launch { seekTo(seconds.seconds) } },
             onNext = { scope.launch { skipToNext() } },
             onPrevious = { scope.launch { skipToPrevious() } })
+        mediaSession.observePlaybackEnvironment { event ->
+            scope.launch(start = CoroutineStart.UNDISPATCHED) { onPlaybackEnvironmentChanged(event) }
+        }
+    }
+
+    internal suspend fun onPlaybackEnvironmentChanged(event: PlaybackEnvironmentEvent) = lock.withLock {
+        if (disposed) return@withLock
+        when (event) {
+            PlaybackEnvironmentEvent.InterruptionBegan -> {
+                if (interrupted) return@withLock
+                interrupted = true
+                retireNativeMediaLocked()
+            }
+            PlaybackEnvironmentEvent.InterruptionResumable, PlaybackEnvironmentEvent.InterruptionEnded -> {
+                if (!interrupted) return@withLock
+                interrupted = false
+                if (playRequested && event == PlaybackEnvironmentEvent.InterruptionResumable) {
+                    canRetryAfterResume = true
+                    resumePlaybackLocked()
+                } else {
+                    playRequested = false
+                }
+            }
+            PlaybackEnvironmentEvent.Background -> {
+                inBackground = true
+                foregroundCheck?.cancel()
+            }
+            PlaybackEnvironmentEvent.Foreground -> {
+                if (!inBackground) return@withLock
+                inBackground = false
+                canRetryAfterResume = true
+                if (playRequested && !interrupted) checkForegroundPlaybackLocked()
+            }
+            PlaybackEnvironmentEvent.MediaServicesReset -> {
+                playRequested = false
+                interrupted = false
+                canRetryAfterResume = true
+                retireNativeMediaLocked()
+            }
+        }
+    }
+
+    private fun retireNativeMediaLocked() {
+        cancelPendingSkipLocked()
+        foregroundCheck?.cancel()
+        generation++
+        pendingStartMs = _position.value.inWholeMilliseconds
+        if (engineHasMedia) {
+            engine.setListener(null)
+            engine.stop()
+        }
+        engineHasMedia = false
+        _bufferingPosition.value = Duration.ZERO
+        if (_currentMediaItem.value != null) _playerState.value = PlayerState.PAUSED
+        mediaSession.update(_currentMediaItem.value, pendingStartMs / 1000.0,
+            _duration.value.inWholeMilliseconds / 1000.0, false)
+    }
+
+    private fun checkForegroundPlaybackLocked() {
+        if (pendingSkip == null && (!engineHasMedia || _playerState.value == PlayerState.PAUSED ||
+                _playerState.value == PlayerState.IDLE)) {
+            if (engineHasMedia) retireNativeMediaLocked()
+            resumePlaybackLocked()
+            return
+        }
+        val token = generation
+        val position = _position.value
+        foregroundCheck?.cancel()
+        foregroundCheck = scope.launch {
+            delay(2_400)
+            lock.withLock {
+                if (disposed || token != generation || !playRequested || interrupted || inBackground ||
+                    _position.value != position) return@withLock
+                foregroundCheck = null
+                canRetryAfterResume = false
+                retireNativeMediaLocked()
+                resumePlaybackLocked()
+            }
+        }
+    }
+
+    private fun resumePlaybackLocked() {
+        if (interrupted) return
+        mediaSession.activate()
+        if (engineHasMedia) engine.play() else loadCurrentIntoEngineLocked(autoPlay = true)
     }
 
     /** Loads [currentPlaylist] at [currentIndex] into the engine. Caller holds [lock]. */
     private fun loadCurrentIntoEngineLocked(autoPlay: Boolean) {
         cancelPendingSkipLocked()
         val item = currentPlaylist.getOrNull(currentIndex) ?: return
+        playRequested = autoPlay
+        if (interrupted) {
+            _playerState.value = PlayerState.PAUSED
+            return
+        }
         generation++
         completionHandled = false
         engine.setListener(listenerFor(generation))
@@ -193,12 +292,13 @@ class SingleMediaAudioPlayer(
 
     /** Switches to [index] and starts it. Caller holds [lock]. */
     private fun playIndexLocked(index: Int) {
-        currentIndex = index
+        selectIndexLocked(index)
         _playerState.tryEmit(PlayerState.BUFFERING)
-        val item = currentPlaylist[index]
+        val item = currentPlaylist[currentIndex]
         _currentMediaItem.tryEmit(item)
         mediaSession.update(item, 0.0, item.duration.inWholeMilliseconds / 1000.0, false)
         pendingStartMs = 0L
+        _position.value = Duration.ZERO
         loadCurrentIntoEngineLocked(autoPlay = true)
     }
 
@@ -218,8 +318,8 @@ class SingleMediaAudioPlayer(
             engineHasMedia = false
             engine.stop()
         }
-        currentIndex = index
-        val item = currentPlaylist[index]
+        selectIndexLocked(index)
+        val item = currentPlaylist[currentIndex]
         pendingStartMs = 0L
         _position.value = Duration.ZERO
         _bufferingPosition.value = Duration.ZERO
@@ -239,6 +339,36 @@ class SingleMediaAudioPlayer(
         }
     }
 
+    private fun selectIndexLocked(index: Int) {
+        val selected = currentPlaylist[index]
+        val priorityIndex = priorityQueue.indexOfFirst { it === selected }
+        if (priorityIndex >= 0) priorityQueue.subList(0, priorityIndex + 1).clear()
+        currentIndex = index
+        if (priorityQueue.isNotEmpty() && placePriorityAfterSelectionLocked(selected)) {
+            _playlist.value = currentPlaylist.toList()
+        }
+    }
+
+    private fun MediaItem.isPriority() = priorityQueue.any { it === this }
+
+    /** Keep the manual queue together when shuffle changes or the user jumps to a track. */
+    private fun placePriorityAfterSelectionLocked(selected: MediaItem): Boolean {
+        if (priorityQueue.isEmpty()) return false
+        if (priorityQueue.indices.all { currentPlaylist.getOrNull(currentIndex + 1 + it) === priorityQueue[it] })
+            return false
+
+        removePendingFrom(currentPlaylist)
+        currentIndex = currentPlaylist.indexOfOccurrence(selected)
+        currentPlaylist.addAll(currentIndex + 1, priorityQueue)
+        return true
+    }
+
+    private fun removePendingFrom(playlist: MutableList<MediaItem>) {
+        if (priorityQueue.isEmpty()) return
+        val pendingByUrl = priorityQueue.groupBy { it.url }
+        playlist.removeAll { item -> pendingByUrl[item.url]?.any { it === item } == true }
+    }
+
     private fun onMediaEndedLocked() {
         if (disposed || currentPlaylist.isEmpty()) return
         _completion.tryEmit(Unit)
@@ -247,6 +377,7 @@ class SingleMediaAudioPlayer(
             currentIndex < currentPlaylist.lastIndex -> playIndexLocked(currentIndex + 1)
             _loopState.value == LoopState.ALL -> playIndexLocked(0)
             else -> {
+                playRequested = false
                 _playerState.tryEmit(PlayerState.COMPLETED)
                 engineHasMedia = false
             }
@@ -256,30 +387,34 @@ class SingleMediaAudioPlayer(
     override suspend fun play() {
         lock.withLock {
             if (disposed || currentPlaylist.isEmpty()) return
-            mediaSession.activate()
+            interrupted = false
+            playRequested = true
             if (currentIndex !in currentPlaylist.indices) {
                 currentIndex = 0
                 _currentMediaItem.tryEmit(currentPlaylist[0])
             }
-            if (engineHasMedia) engine.play() else loadCurrentIntoEngineLocked(autoPlay = true)
+            resumePlaybackLocked()
         }
     }
 
     override suspend fun pause() {
         lock.withLock {
             if (disposed) return
-            if (pendingSkip != null || _playerState.value == PlayerState.COMPLETED) {
-                cancelPendingSkipLocked()
-                _playerState.tryEmit(PlayerState.PAUSED)
-                return
+            val wasPlaying = playRequested
+            playRequested = false
+            if (pendingSkip != null || _playerState.value == PlayerState.BUFFERING) {
+                retireNativeMediaLocked()
+            } else if (wasPlaying || _playerState.value == PlayerState.COMPLETED) {
+                engine.pause()
+                _playerState.value = PlayerState.PAUSED
             }
-            engine.pause()
         }
     }
 
     override suspend fun stop() {
         lock.withLock {
             if (disposed) return
+            playRequested = false
             cancelPendingSkipLocked()
             generation++
             engine.stop()
@@ -321,7 +456,7 @@ class SingleMediaAudioPlayer(
         lock.withLock {
             if (disposed || currentPlaylist.isEmpty() || shuffleEnabled == enabled) return
 
-            val currentItem = _currentMediaItem.value
+            val currentItem = currentPlaylist.getOrNull(currentIndex)
             val rebuilt = if (enabled) {
                 if (currentItem != null) {
                     val remaining = originalPlaylist.toMutableList()
@@ -339,11 +474,9 @@ class SingleMediaAudioPlayer(
             currentPlaylist.addAll(rebuilt)
             shuffleEnabled = enabled
             _shuffleMode.tryEmit(enabled)
+            currentIndex = currentPlaylist.indexOfOccurrence(currentItem).coerceAtLeast(0)
+            currentItem?.let { placePriorityAfterSelectionLocked(it) }
             _playlist.tryEmit(currentPlaylist.toList())
-
-            currentIndex = if (currentItem == null) 0 else {
-                currentPlaylist.indexOfOccurrence(currentItem).coerceAtLeast(0)
-            }
             _currentMediaItem.tryEmit(currentPlaylist.getOrNull(currentIndex))
         }
     }
@@ -353,18 +486,31 @@ class SingleMediaAudioPlayer(
         playlist: List<MediaItem>,
     ): Boolean = lock.withLock {
         if (disposed) return@withLock false
-        val currentUrls = currentPlaylist.map { it.url }
+        fun isManual(item: MediaItem) = manualAdditions.any { it === item }
+        val currentUrls = currentPlaylist.filterNot(::isManual).map { it.url }
         if (currentUrls != expectedUrls &&
             (!shuffleEnabled || currentUrls.sorted() != expectedUrls.sorted())) return@withLock false
-        val current = _currentMediaItem.value ?: return@withLock false
-        val originalIndex = originalPlaylist.indexOfOccurrence(current)
-        val occurrence = originalPlaylist.take(originalIndex.coerceAtLeast(0)).count { it.url == current.url }
-        val matchingIndices = playlist.indices.filter { playlist[it].url == current.url }
-        val selectedIndex = matchingIndices.getOrNull(occurrence) ?: matchingIndices.firstOrNull()
-            ?: return@withLock false
+        val current = currentPlaylist.getOrNull(currentIndex) ?: return@withLock false
+        val anchor = if (isManual(current)) {
+            currentPlaylist.take(currentIndex).lastOrNull { !isManual(it) }
+        } else current
+        val occurrence = originalPlaylist.take(originalPlaylist.indexOfOccurrence(anchor).coerceAtLeast(0))
+            .count { !isManual(it) && it.url == anchor?.url }
+        val matchingIndices = playlist.indices.filter { playlist[it].url == anchor?.url }
+        val anchorIndex = matchingIndices.getOrNull(occurrence) ?: matchingIndices.firstOrNull() ?: -1
+        if (anchor != null && anchorIndex < 0) return@withLock false
+        val history = currentPlaylist.filter { isManual(it) && !it.isPriority() && it !== current }
         originalPlaylist.clear()
         originalPlaylist.addAll(playlist)
-        originalPlaylist[selectedIndex] = current
+        if (anchorIndex >= 0 && anchor != null) originalPlaylist[anchorIndex] = anchor
+        val selectedIndex = if (isManual(current)) {
+            originalPlaylist.addAll(anchorIndex + 1, history + current)
+            anchorIndex + 1 + history.size
+        } else {
+            originalPlaylist.addAll(anchorIndex, history)
+            anchorIndex + history.size
+        }
+        originalPlaylist.addAll(selectedIndex + 1, priorityQueue)
         currentPlaylist.clear()
         if (shuffleEnabled) {
             val remaining = originalPlaylist.toMutableList()
@@ -375,6 +521,7 @@ class SingleMediaAudioPlayer(
             currentPlaylist.addAll(originalPlaylist)
             currentIndex = selectedIndex
         }
+        placePriorityAfterSelectionLocked(current)
         // Do not touch engine, generation, position or playback state.
         _playlist.value = currentPlaylist.toList()
         // A very short seed may end before pagination finishes. Explicit pause/stop
@@ -396,17 +543,29 @@ class SingleMediaAudioPlayer(
 
     override suspend fun queueSnapshot(): PlaybackQueueSnapshot = lock.withLock {
         val selected = currentPlaylist.getOrNull(currentIndex)
-        originalPlaylist.snapshotFor(selected, shuffleEnabled)
+        val snapshot = originalPlaylist.snapshotFor(selected, shuffleEnabled)
+        if (priorityQueue.isEmpty()) return@withLock snapshot
+        val indicesByUrl = originalPlaylist.withIndex().groupBy { it.value.url }
+        snapshot.copy(priorityIndices = priorityQueue.mapNotNull { item ->
+            indicesByUrl[item.url]?.firstOrNull { it.value === item }?.index
+        })
     }
+
+    override suspend fun restoreQueue(snapshot: PlaybackQueueSnapshot) =
+        loadPlaylist(snapshot.entries, false, snapshot.currentIndex, snapshot.shuffled, snapshot.priorityIndices)
 
     private suspend fun loadPlaylist(
         playlist: List<MediaItem>, autoPlay: Boolean, startPosition: Int, shuffle: Boolean,
+        priorityIndices: List<Int> = emptyList(),
     ) {
         lock.withLock {
             if (disposed) return
 
             cancelPendingSkipLocked()
+            playRequested = false
             originalPlaylist.clear()
+            priorityQueue.clear()
+            manualAdditions.clear()
             generation++
             originalPlaylist.addAll(playlist)
             currentPlaylist.clear()
@@ -419,6 +578,11 @@ class SingleMediaAudioPlayer(
             } else {
                 currentPlaylist.addAll(playlist)
             }
+            currentIndex = if (shuffleEnabled) 0 else selectedIndex
+            priorityIndices.distinct().filter { it != selectedIndex }.mapNotNullTo(priorityQueue) {
+                originalPlaylist.getOrNull(it)
+            }
+            playlist.getOrNull(selectedIndex)?.let { placePriorityAfterSelectionLocked(it) }
             _shuffleMode.tryEmit(shuffleEnabled)
             _playlist.tryEmit(currentPlaylist.toList())
 
@@ -437,7 +601,6 @@ class SingleMediaAudioPlayer(
                 return
             }
 
-            currentIndex = if (shuffleEnabled) 0 else selectedIndex
             _currentMediaItem.tryEmit(currentPlaylist[currentIndex])
             _duration.tryEmit(currentPlaylist[currentIndex].duration)
             mediaSession.update(
@@ -454,44 +617,53 @@ class SingleMediaAudioPlayer(
         }
     }
 
-    override suspend fun addMediaItem(mediaItem: MediaItem) {
-        lock.withLock {
-            if (disposed) return
-            originalPlaylist.add(mediaItem)
-            currentPlaylist.add(mediaItem)
-            _playlist.tryEmit(currentPlaylist.toList())
-            if (currentIndex == -1) {
-                currentIndex = 0
-                _currentMediaItem.tryEmit(currentPlaylist.firstOrNull())
-            }
-        }
-    }
+    override suspend fun addMediaItem(mediaItem: MediaItem) = addMediaItems(listOf(mediaItem))
 
-    override suspend fun addMediaItems(mediaItems: List<MediaItem>) {
+    override suspend fun addMediaItems(mediaItems: List<MediaItem>) = enqueueLocked(mediaItems, playNext = false)
+
+    override suspend fun appendAutomaticMediaItems(mediaItems: List<MediaItem>) {
         lock.withLock {
             if (disposed || mediaItems.isEmpty()) return
             originalPlaylist.addAll(mediaItems)
             currentPlaylist.addAll(mediaItems)
-            _playlist.tryEmit(currentPlaylist.toList())
-            if (currentIndex == -1) {
-                currentIndex = 0
-                _currentMediaItem.tryEmit(currentPlaylist.firstOrNull())
-            }
+            _playlist.value = currentPlaylist.toList()
         }
     }
 
-    override suspend fun insertMediaItemAtNextIndex(mediaItem: MediaItem) {
-        lock.withLock {
-            if (disposed) return
-            val insertIndex = if (currentIndex >= 0) currentIndex + 1 else 0
-            originalPlaylist.add(insertIndex.coerceAtMost(originalPlaylist.size), mediaItem)
-            currentPlaylist.add(insertIndex, mediaItem)
-            _playlist.tryEmit(currentPlaylist.toList())
-            if (currentIndex == -1) {
-                currentIndex = 0
-                _currentMediaItem.tryEmit(currentPlaylist.firstOrNull())
+    override suspend fun insertMediaItemAtNextIndex(mediaItem: MediaItem) =
+        insertMediaItemsAtNextIndex(listOf(mediaItem))
+
+    override suspend fun insertMediaItemsAtNextIndex(mediaItems: List<MediaItem>) =
+        enqueueLocked(mediaItems, playNext = true)
+
+    private suspend fun enqueueLocked(mediaItems: List<MediaItem>, playNext: Boolean) = lock.withLock {
+        if (disposed || mediaItems.isEmpty()) return@withLock
+        val selected = currentPlaylist.getOrNull(currentIndex)
+        val additions = mediaItems.map { item ->
+            val existing = if (playNext) priorityQueue.indexOfFirst { it.url == item.url } else -1
+            if (existing >= 0) {
+                priorityQueue.removeAt(existing)
+            } else {
+                item.copy().also {
+                    originalPlaylist.add(it)
+                    currentPlaylist.add(it)
+                    manualAdditions.add(it)
+                }
             }
         }
+        priorityQueue.addAll(if (playNext) 0 else priorityQueue.size, additions)
+        if (selected == null) {
+            currentIndex = 0
+            val first = currentPlaylist.first()
+            priorityQueue.removeAll { it === first }
+            _currentMediaItem.value = first
+            _duration.value = first.duration
+        }
+        val current = currentPlaylist[currentIndex]
+        removePendingFrom(originalPlaylist)
+        originalPlaylist.addAll(originalPlaylist.indexOfOccurrence(current) + 1, priorityQueue)
+        placePriorityAfterSelectionLocked(current)
+        _playlist.value = currentPlaylist.toList()
     }
 
     override suspend fun removeMediaItem(mediaItem: MediaItem) {
@@ -499,6 +671,8 @@ class SingleMediaAudioPlayer(
             if (disposed || currentPlaylist.isEmpty()) return
 
             originalPlaylist.removeAll { it.url == mediaItem.url }
+            priorityQueue.removeAll { it.url == mediaItem.url }
+            manualAdditions.removeAll { it.url == mediaItem.url }
             val currentUrl = _currentMediaItem.value?.url
             val removedCurrent = currentUrl == mediaItem.url
             if (removedCurrent) {
@@ -539,17 +713,21 @@ class SingleMediaAudioPlayer(
             if (disposed) return
             if (fromIndex !in currentPlaylist.indices || toIndex !in currentPlaylist.indices || fromIndex == toIndex) return
 
+            val selected = currentPlaylist[currentIndex]
             val item = currentPlaylist.removeAt(fromIndex)
             currentPlaylist.add(toIndex, item)
+            currentIndex = currentPlaylist.indexOfOccurrence(selected)
 
-            if (!shuffleEnabled && fromIndex in originalPlaylist.indices && toIndex in originalPlaylist.indices) {
-                originalPlaylist.add(toIndex, originalPlaylist.removeAt(fromIndex))
+            if (priorityQueue.isNotEmpty()) {
+                val ordered = currentPlaylist.filter { it.isPriority() }
+                priorityQueue.clear()
+                priorityQueue.addAll(ordered)
+                placePriorityAfterSelectionLocked(selected)
             }
-
-            val currentUrl = _currentMediaItem.value?.url
-            currentIndex = currentUrl?.let { url ->
-                currentPlaylist.indexOfFirst { it.url == url }.takeIf { it >= 0 }
-            } ?: currentIndex.coerceIn(0, currentPlaylist.lastIndex)
+            if (!shuffleEnabled) {
+                originalPlaylist.clear()
+                originalPlaylist.addAll(currentPlaylist)
+            }
 
             _playlist.tryEmit(currentPlaylist.toList())
             _currentMediaItem.tryEmit(currentPlaylist.getOrNull(currentIndex))
@@ -617,6 +795,8 @@ class SingleMediaAudioPlayer(
 
         originalPlaylist.clear()
         currentPlaylist.clear()
+        priorityQueue.clear()
+        manualAdditions.clear()
         currentIndex = -1
         engineHasMedia = false
 

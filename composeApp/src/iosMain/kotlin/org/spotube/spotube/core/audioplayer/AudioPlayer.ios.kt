@@ -26,6 +26,7 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
         delegate.replacePlaylistKeepingCurrent(expectedUrls, playlist)
     actual val context: Any = context
     override suspend fun addMediaItems(mediaItems: List<MediaItem>) = delegate.addMediaItems(mediaItems)
+    override suspend fun appendAutomaticMediaItems(mediaItems: List<MediaItem>) = delegate.appendAutomaticMediaItems(mediaItems)
     override suspend fun continueAfterQueueEnd(expectedUrl: String) = delegate.continueAfterQueueEnd(expectedUrl)
     private val delegate = SingleMediaAudioPlayer(context,
         checkNotNull(NativePlayerRegistry.factory).create(), IosMediaSession())
@@ -39,6 +40,9 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
     override suspend fun loadShuffled(playlist: List<MediaItem>, autoPlay: Boolean, startPosition: Int) =
         delegate.loadShuffled(playlist, autoPlay, startPosition)
     override suspend fun queueSnapshot(): PlaybackQueueSnapshot = delegate.queueSnapshot()
+    override suspend fun restoreQueue(snapshot: PlaybackQueueSnapshot) = delegate.restoreQueue(snapshot)
+    override suspend fun insertMediaItemsAtNextIndex(mediaItems: List<MediaItem>) =
+        delegate.insertMediaItemsAtNextIndex(mediaItems)
     actual override suspend fun addMediaItem(mediaItem: MediaItem) = delegate.addMediaItem(mediaItem)
     actual override suspend fun insertMediaItemAtNextIndex(mediaItem: MediaItem) = delegate.insertMediaItemAtNextIndex(mediaItem)
     actual override suspend fun removeMediaItem(mediaItem: MediaItem) = delegate.removeMediaItem(mediaItem)

@@ -43,11 +43,19 @@ interface AudioPlayerInterface {
             items, items.indexOfFirst { it.url == current?.url }.coerceAtLeast(0), shuffleModeFlow.value,
         )
     }
+    suspend fun restoreQueue(snapshot: PlaybackQueueSnapshot) {
+        if (snapshot.shuffled) loadShuffled(snapshot.entries, false, snapshot.currentIndex)
+        else load(snapshot.entries, false, snapshot.currentIndex)
+    }
     suspend fun addMediaItem(mediaItem: MediaItem)
     suspend fun addMediaItems(mediaItems: List<MediaItem>) {
         mediaItems.forEach { addMediaItem(it) }
     }
+    suspend fun appendAutomaticMediaItems(mediaItems: List<MediaItem>) = addMediaItems(mediaItems)
     suspend fun insertMediaItemAtNextIndex(mediaItem: MediaItem)
+    suspend fun insertMediaItemsAtNextIndex(mediaItems: List<MediaItem>) {
+        mediaItems.asReversed().forEach { insertMediaItemAtNextIndex(it) }
+    }
     suspend fun removeMediaItem(mediaItem: MediaItem)
     suspend fun moveMediaItem(fromIndex: Int, toIndex: Int)
     suspend fun skipToNext()
@@ -81,7 +89,12 @@ interface AudioPlayerInterface {
 }
 
 /** The order and selected occurrence to use when restoring a saved queue. */
-data class PlaybackQueueSnapshot(val entries: List<MediaItem>, val currentIndex: Int, val shuffled: Boolean)
+data class PlaybackQueueSnapshot(
+    val entries: List<MediaItem>,
+    val currentIndex: Int,
+    val shuffled: Boolean,
+    val priorityIndices: List<Int> = emptyList(),
+)
 
 internal fun List<MediaItem>.indexOfOccurrence(item: MediaItem?): Int =
     indexOfFirst { it === item }.takeIf { it >= 0 } ?: indexOfFirst { it.url == item?.url }

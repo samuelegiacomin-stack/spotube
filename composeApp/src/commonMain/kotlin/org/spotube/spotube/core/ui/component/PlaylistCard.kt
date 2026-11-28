@@ -44,7 +44,8 @@ fun PlaylistCard(
     playbackHelper: CollectionPlaybackHelper = koinInject(),
     navigationCommands: NavigationCommands = koinInject(),
     remotePlaybackController: RemotePlaybackController = koinInject(),
-    listMode: Boolean = false
+    listMode: Boolean = false,
+    onSelected: () -> Unit = {},
 ) {
     val player: AudioPlayerInterface = koinInject()
     val playerState by player.playerStateFlow.collectAsStateWithLifecycle()
@@ -61,9 +62,11 @@ fun PlaylistCard(
         isPlaying = isCurrentPlaylist &&
             (playerState == PlayerState.PLAYING || playerState == PlayerState.BUFFERING),
         onClick = {
+            onSelected()
             navigationCommands.navigateTo(Routes.Playlist(playlist.id))
         },
         onPlay = {
+            onSelected()
             remotePlaybackController.togglePlaylistPlayback(playlist.id, playlist.title)
         },
         onShuffle = {

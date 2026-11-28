@@ -95,6 +95,7 @@ internal fun LocalTracksContent(
     modifier: Modifier = Modifier,
     onManageFolders: () -> Unit = {},
     onQueueTrack: ((String) -> Unit)? = null,
+    onPlayTrackNext: ((String) -> Unit)? = null,
 ) {
     val inset = LocalAppShellBottomInset.current
     Box(modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -141,7 +142,10 @@ internal fun LocalTracksContent(
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     items(state.visibleTracks, key = { it.path }) { track ->
-                        QueueSwipeRow(onEnqueue = onQueueTrack?.let { enqueue -> { enqueue(track.path) } }) {
+                        QueueSwipeRow(
+                            onEnqueue = onQueueTrack?.let { enqueue -> { enqueue(track.path) } },
+                            onPlayNext = onPlayTrackNext?.let { playNext -> { playNext(track.path) } },
+                        ) {
                             PlayableListTile(
                                 track.title,
                                 track.subtitle ?: stringResource(Res.string.media_unknown_artist),

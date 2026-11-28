@@ -35,6 +35,7 @@ fun LocalFolderScreen(viewModel: LocalFolderViewModel, onBack: () -> Unit) {
             onPlayFolder = viewModel::playFolder,
             onRequestPermission = {},
             onQueueTrack = if (role == JamRole.Guest) null else viewModel::queueTrack,
+            onPlayTrackNext = if (role == JamRole.Guest) null else viewModel::playTrackNext,
             modifier = Modifier.padding(horizontal = 12.dp)
         )
     }

@@ -32,7 +32,8 @@ fun ArtistCard(
     artist: MetadataArtist.Basic,
     modifier: Modifier = Modifier,
     isBlacklisted: Boolean = false,
-    listMode: Boolean = false
+    listMode: Boolean = false,
+    onSelected: () -> Unit = {},
 ) {
     val navigationCommands = koinInject<NavigationCommands>()
 
@@ -41,6 +42,7 @@ fun ArtistCard(
         subtitle = stringResource(if (isBlacklisted) Res.string.media_blacklisted else Res.string.media_artist),
         imageURL = artist.thumbnails.firstOrNull()?.url,
         onClick = {
+            onSelected()
             navigationCommands.navigateTo(Routes.Artist(artist.id))
         },
         modifier = modifier,

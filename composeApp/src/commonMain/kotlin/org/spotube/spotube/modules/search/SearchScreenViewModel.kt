@@ -134,13 +134,19 @@ class SearchScreenViewModel(
     }
 
     fun onQueryChange(query: String) {
+        if (_state.value.query == query) return
         _state.value = _state.value.copy(query = query)
         queryJob?.cancel()
         queryJob = viewModelScope.launch {
             delay(QUERY_DEBOUNCE_MS)
-            saveRecentSearch(query)
             refreshCurrentSelection(reset = true)
         }
+    }
+
+    fun commitSearch(query: String = _state.value.query) {
+        if (query.isBlank()) return
+        if (query != _state.value.query) onQueryChange(query)
+        viewModelScope.launch { saveRecentSearch(query) }
     }
 
     fun applyRecentSearch(query: String) {
@@ -582,6 +588,10 @@ class SearchScreenViewModel(
     val savedTrackIds
         get() = savedTracksRepository.savedTracksIdsFlow
 
+    fun saveTrackAsFavorite(trackId: String) {
+        viewModelScope.launch { savedTracksRepository.saveTracks(listOf(trackId)) }
+    }
+
     fun toggleTrackIsFavorite(trackId: String) {
         viewModelScope.launch {
             val savedIds = savedTrackIds.value
@@ -597,10 +607,12 @@ class SearchScreenViewModel(
         val normalized = query.trim()
         if (normalized.isBlank()) return
 
-        val current = _state.value.recentSearches
-        val updated = (listOf(normalized) + current.filterNot { it.equals(normalized, ignoreCase = true) })
-            .take(RECENT_SEARCHES_LIMIT)
-        persistRecentSearches(updated)
+        database.settingsDataStore.edit { preferences ->
+            val current = parseRecentSearches(preferences[RECENT_SEARCHES_KEY])
+            val updated = (listOf(normalized) + current.filterNot { it.equals(normalized, ignoreCase = true) })
+                .take(RECENT_SEARCHES_LIMIT)
+            preferences[RECENT_SEARCHES_KEY] = json.encodeToString(updated)
+        }
     }
 
     private suspend fun persistRecentSearches(searches: List<String>) {

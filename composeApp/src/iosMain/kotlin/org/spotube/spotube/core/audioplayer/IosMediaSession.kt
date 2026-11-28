@@ -68,6 +68,7 @@ internal class IosMediaSession : PlayerMediaSession {
     private val notificationCenter = NSNotificationCenter.defaultCenter()
     private val notificationTokens = mutableListOf<Any>()
     private val remoteCommandTokens = mutableListOf<Pair<MPRemoteCommand, Any>>()
+    private var onEnvironmentEvent: ((PlaybackEnvironmentEvent) -> Unit)? = null
     private var onPlay: (() -> Unit)? = null
     private var onPause: (() -> Unit)? = null
     private var onSeek: ((Double) -> Unit)? = null
@@ -97,6 +98,10 @@ internal class IosMediaSession : PlayerMediaSession {
             error = null)
         registerAudioSessionNotifications()
         registerRemoteCommands()
+    }
+
+    override fun observePlaybackEnvironment(onEvent: (PlaybackEnvironmentEvent) -> Unit) {
+        onEnvironmentEvent = onEvent
     }
 
     override fun activate() {
@@ -163,6 +168,7 @@ internal class IosMediaSession : PlayerMediaSession {
         remoteCommandTokens.forEach { (command, token) -> command.removeTarget(token) }
         remoteCommandTokens.clear()
         configured = false
+        onEnvironmentEvent = null
         onPlay = null
         onPause = null
         onSeek = null
@@ -224,17 +230,27 @@ internal class IosMediaSession : PlayerMediaSession {
             val type = notification?.userInfo?.get(
                 platform.AVFAudio.AVAudioSessionInterruptionTypeKey) as? NSNumber
             if (type?.unsignedLongValue == platform.AVFAudio.AVAudioSessionInterruptionTypeBegan) {
-                onPause?.invoke()
+                onEnvironmentEvent?.invoke(PlaybackEnvironmentEvent.InterruptionBegan)
             } else if (type?.unsignedLongValue == platform.AVFAudio.AVAudioSessionInterruptionTypeEnded) {
-                activate()
                 val options = notification?.userInfo?.get(
                     platform.AVFAudio.AVAudioSessionInterruptionOptionKey) as? NSNumber
                 val shouldResume = options?.unsignedLongValue
                     ?.and(platform.AVFAudio.AVAudioSessionInterruptionOptionShouldResume)
                     ?.let { it != 0UL } == true
-                if (shouldResume) onPlay?.invoke()
+                onEnvironmentEvent?.invoke(
+                    if (shouldResume) PlaybackEnvironmentEvent.InterruptionResumable
+                    else PlaybackEnvironmentEvent.InterruptionEnded
+                )
             }
         }?.let { notificationTokens += it }
+        fun observe(name: String, event: PlaybackEnvironmentEvent) {
+            notificationCenter.addObserverForName(
+                name = name, `object` = null, queue = NSOperationQueue.mainQueue(),
+            ) { onEnvironmentEvent?.invoke(event) }?.let { notificationTokens += it }
+        }
+        observe(platform.UIKit.UIApplicationDidEnterBackgroundNotification, PlaybackEnvironmentEvent.Background)
+        observe(platform.UIKit.UIApplicationDidBecomeActiveNotification, PlaybackEnvironmentEvent.Foreground)
+        observe(platform.AVFAudio.AVAudioSessionMediaServicesWereResetNotification, PlaybackEnvironmentEvent.MediaServicesReset)
     }
 
     private fun registerRemoteCommands() {

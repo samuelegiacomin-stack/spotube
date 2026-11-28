@@ -34,15 +34,20 @@ class MediaSwipeTest {
                 val scroll = rememberScrollState()
                 scrollPosition = { scroll.value }
                 Column(Modifier.verticalScroll(scroll)) {
-                    QueueSwipeRow(onEnqueue = { actions.add("queue") }, enabled = true) {
+                    QueueSwipeRow(
+                        onEnqueue = { actions.add("queue") },
+                        onPlayNext = { actions.add("play-next") },
+                        onSaveFavorite = { actions.add("favorite") },
+                        onSaveToPlaylist = { actions.add("playlist") },
+                        enabled = true,
+                    ) {
                         Box(Modifier.fillMaxWidth().height(136.dp).clickable { actions.add("tap") })
                     }
-                    Box(
-                        Modifier.fillMaxWidth().height(230.dp).coverTrackSwipe(
-                            onLeft = { actions.add("next") },
-                            onRight = { actions.add("previous") },
-                        ),
-                    )
+                    CoverSwipeContent(
+                        onNext = { actions.add("next") },
+                        onPrevious = { actions.add("previous") },
+                        modifier = Modifier.fillMaxWidth().height(230.dp),
+                    ) { Box(it) }
                     Box(Modifier.fillMaxWidth().height(420.dp))
                 }
             }
@@ -70,13 +75,16 @@ class MediaSwipeTest {
             swipe(row, Offset(125f, 0f))
             swipe(row, Offset(-125f, 0f))
             swipe(row, Offset(38f, 0f))
-            assertEquals(listOf("tap", "queue"), actions)
+            swipe(Offset(25f, 60f), Offset(290f, 0f))
+            swipe(Offset(365f, 60f), Offset(-290f, 0f))
+            val rowActions = listOf("tap", "queue", "favorite", "play-next", "playlist")
+            assertEquals(rowActions, actions)
 
             val cover = Offset(185f, 290f)
             swipe(cover, Offset(-130f, 0f))
             swipe(cover, Offset(130f, 0f))
             swipe(cover, Offset(5f, -145f))
-            assertEquals(listOf("tap", "queue", "next", "previous"), actions)
+            assertEquals(rowActions + listOf("next", "previous"), actions)
             kotlin.test.assertTrue(scrollPosition() > 40, "Scrolling toward lyrics should still move the page")
         }
     }
