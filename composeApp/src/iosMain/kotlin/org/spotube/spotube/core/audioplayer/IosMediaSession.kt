@@ -243,7 +243,8 @@ internal class IosMediaSession : PlayerMediaSession {
                 )
             }
         }?.let { notificationTokens += it }
-        fun observe(name: String, event: PlaybackEnvironmentEvent) {
+        fun observe(name: String?, event: PlaybackEnvironmentEvent) {
+            if (name == null) return
             notificationCenter.addObserverForName(
                 name = name, `object` = null, queue = NSOperationQueue.mainQueue(),
             ) { onEnvironmentEvent?.invoke(event) }?.let { notificationTokens += it }

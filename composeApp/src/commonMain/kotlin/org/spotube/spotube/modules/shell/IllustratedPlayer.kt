@@ -138,7 +138,7 @@ internal fun AppearanceStyle.illustratedPlayerArt(): IllustratedPlayerArt? = whe
     AppearanceStyle.TORMENTIL -> IllustratedPlayerArt(
         this, Res.drawable.player_forest_scene, Res.drawable.player_fox_peek, Res.drawable.player_fox_hang,
         Res.drawable.player_fox_rest, Res.drawable.player_fox_sit,
-        frames = IllustratedMascotFrames(Res.drawable.player_fox_frames, idleCount = 60, reactionCount = 66),
+        frames = IllustratedMascotFrames(Res.drawable.player_fox_frames, idleCount = 60, reactionCount = 108),
         landingX = .74f, landingY = .89f, hangingHeight = 150.dp, restWidthFraction = .37f,
     )
     AppearanceStyle.BLUE_POND -> IllustratedPlayerArt(

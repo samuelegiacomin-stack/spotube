@@ -58,6 +58,7 @@ import java.io.ByteArrayInputStream
 import java.io.File
 import javax.imageio.ImageIO
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -243,7 +244,24 @@ class IllustratedPlayerTest {
                     }
                 }
                 assertTrue(changed > 30, "${style.name} should visibly react")
-                step(130)
+                if (style == AppearanceStyle.TORMENTIL) {
+                    fun face(image: BufferedImage) =
+                        image.getRGB(mascot.x.toInt() - 82, mascot.y.toInt() - 102, 100, 94, null, 0, 100)
+
+                    step(32)
+                    val left = face(screenshot("look-left"))
+                    step(80)
+                    val front = face(screenshot("look-front"))
+                    step(12)
+                    assertContentEquals(front, face(screenshot()), "The frontal look should hold")
+                    step(53)
+                    val right = face(screenshot("look-right"))
+                    assertTrue(left.indices.count { left[it] != front[it] } > 100)
+                    assertTrue(right.indices.count { right[it] != front[it] } > 100)
+                    step(100)
+                } else {
+                    step(130)
+                }
                 if (style == AppearanceStyle.STRAWBERRIES) {
                     val resurfaced = screenshot()
                     assertEquals(
