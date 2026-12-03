@@ -49,7 +49,9 @@ import spotube.composeapp.generated.resources.playlist_write_timeout
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.update
 import org.spotube.spotube.core.i18n.getString
+import org.spotube.spotube.modules.library.playlist.scanPlaylistForTrack
 import spotube.composeapp.generated.resources.Res
+import spotube.composeapp.generated.resources.playlist_membership_saved
 import spotube.composeapp.generated.resources.playlist_write_failed
 import spotube.composeapp.generated.resources.playlist_login_required
 
@@ -408,6 +410,64 @@ class LibraryRepository(
                 (e.message?.let { ": $it" } ?: "")
             throw e
         } finally {
+            pendingPlaylistWrite.value = null
+            playlistWriteMutex.unlock()
+        }
+    }
+
+    suspend fun trackIsInPlaylist(playlistId: String, trackId: String): Boolean {
+        val provider = authPlugin ?: error(getString(Res.string.playlist_login_required))
+        return pluginManager.withScope {
+            provider.use {
+                scanPlaylistForTrack(trackId) { metadataPlaylistAPI.getPlaylistTracks(playlistId, it) }
+            }
+        }
+    }
+
+    /** Returns the requested memberships confirmed on the remote service. */
+    suspend fun saveTrackPlaylistMembership(trackId: String, edits: Map<String, Boolean>): Set<String> {
+        val provider = authPlugin ?: error(getString(Res.string.playlist_login_required))
+        check(playlistWriteMutex.tryLock()) { getString(Res.string.playlist_write_pending) }
+        val confirmed = mutableSetOf<String>()
+        var mutationAttempted = false
+        playlistWriteError.value = null
+        try {
+            for ((playlistId, shouldContainTrack) in edits) {
+                pendingPlaylistWrite.value = playlistId
+                val saved = try {
+                    withTimeout(30_000) {
+                        pluginManager.withScope {
+                            provider.use {
+                                suspend fun contains() = scanPlaylistForTrack(trackId) {
+                                    metadataPlaylistAPI.getPlaylistTracks(playlistId, it)
+                                }
+                                if (contains() == shouldContainTrack) return@use true
+                                mutationAttempted = true
+                                val ids = listOf(trackId)
+                                if (shouldContainTrack) metadataPlaylistAPI.addTracksToPlaylist(playlistId, ids)
+                                else metadataPlaylistAPI.removeTracksFromPlaylist(playlistId, ids)
+                                contains() == shouldContainTrack
+                            }
+                        }
+                    }
+                } catch (_: TimeoutCancellationException) {
+                    false
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    false
+                }
+                if (saved) confirmed.add(playlistId)
+            }
+            if (confirmed.size == edits.size) {
+                playlistMessages.tryEmit(getString(Res.string.playlist_membership_saved))
+            }
+            return confirmed
+        } finally {
+            if (mutationAttempted) {
+                playlistCache.invalidateAll()
+                playlistRevision.update { it + 1 }
+            }
             pendingPlaylistWrite.value = null
             playlistWriteMutex.unlock()
         }

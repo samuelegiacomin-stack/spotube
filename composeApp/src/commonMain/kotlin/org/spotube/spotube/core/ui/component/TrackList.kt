@@ -107,6 +107,7 @@ import org.spotube.spotube.isDesktop
 import org.spotube.spotube.modules.shell.LocalAppShellBottomInset
 import org.spotube.spotube.resources.iconsax.Iconsax
 import org.spotube.spotube.resources.iconsax.Iconsax3DotsMore
+import org.spotube.spotube.resources.iconsax.IconsaxMinusSquare
 import org.spotube.spotube.resources.iconsax.IconsaxAddSquare
 import org.spotube.spotube.resources.iconsax.IconsaxDirectboxReceive
 import org.spotube.spotube.resources.iconsax.IconsaxFilterSearch
@@ -275,9 +276,7 @@ fun TrackList(
             enabled = getPlatform().type == PlatformType.IOS && !isSelectionMode && !isJamGuest,
             onEnqueue = { onTrackOptionsAction(track, TrackOptionsAction.AddToQueue) },
             onPlayNext = { onTrackOptionsAction(track, TrackOptionsAction.PlayNext) },
-            onSaveFavorite = {
-                if (!options.isFavorite) onTrackOptionsAction(track, TrackOptionsAction.SaveFavorite)
-            },
+            onToggleFavorite = { onTrackOptionsAction(track, TrackOptionsAction.ToggleFavorite) },
             onSaveToPlaylist = { onTrackOptionsAction(track, TrackOptionsAction.AddToPlaylist) },
             isFavorite = options.isFavorite,
         ) {
@@ -802,6 +801,18 @@ private fun TrackListRow(
                     textAlign = TextAlign.End,
                     color = AppTheme.colors.onSurfaceVariant,
                     modifier = Modifier.width(56.dp))
+
+                if (trackOptionsState.canHideRecommendation && !isSelectionMode) {
+                    MillenniumIconButton(
+                        onClick = { onTrackOptionsAction(TrackOptionsAction.HideRecommendation) },
+                        style = MillenniumIconButtonStyle.Quiet,
+                    ) {
+                        MillenniumIcon(
+                            imageVector = Iconsax.IconsaxMinusSquare,
+                            contentDescription = stringResource(Res.string.playlist_hide_recommendation),
+                        )
+                    }
+                }
 
                 if (useDropdownForOptions) {
                     TrackOptions(

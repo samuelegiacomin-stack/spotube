@@ -976,4 +976,11 @@
     <string name="playlist_write_timeout">Spotify non ha confermato in tempo. Controlla la playlist su Spotify prima di riprovare.</string>
     <string name="downloads_status_playback_wait">In attesa per dare priorità alla riproduzione</string>
     <string name="playlist_write_confirmed">Spotify aggiornato e verificato</string>
+    <string name="playlist_manage_track_membership">Gestisci playlist</string>
+    <string name="playlist_membership_saving">Salvataggio e verifica delle modifiche…</string>
+    <string name="playlist_membership_saved">Playlist aggiornate</string>
+    <string name="playlist_membership_unconfirmed">Alcune modifiche sono da verificare. Tocca Salva per riprovare.</string>
+    <string name="playlist_membership_unavailable">Verifica della playlist non riuscita</string>
+    <string name="playlist_membership_checking">Verifica della playlist…</string>
+    <string name="playlist_hide_recommendation">Non mi interessa</string>
 </resources>

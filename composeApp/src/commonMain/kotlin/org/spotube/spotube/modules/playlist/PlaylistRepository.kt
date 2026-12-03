@@ -17,6 +17,9 @@
 
 package org.spotube.spotube.modules.playlist
 
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringSetPreferencesKey
+import org.spotube.spotube.core.db.Database
 import org.spotube.plugin_interfaces.plugin_apis.metadata.common.PaginationResult
 import org.spotube.plugin_interfaces.plugin_apis.metadata.common.PaginationStrategy
 import org.spotube.plugin_interfaces.plugin_apis.metadata.playlist.MetadataPlaylist
@@ -37,7 +40,9 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalCoroutinesApi::class)
 class PlaylistRepository(
     val pluginManager: PluginManager,
-    private val libraryRepository: LibraryRepository) {
+    private val libraryRepository: LibraryRepository,
+    private val database: Database,
+) {
     val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
 
     val plugin
@@ -87,7 +92,7 @@ class PlaylistRepository(
             // A page requested before a confirmed Spotify write cannot fill the new revision's cache.
             val revision = libraryRepository.playlistRevisionFlow.value
             val key = Triple(playlistId, revision, paginationStrategy ?: PaginationStrategy.Offset(0, 20))
-            playlistTracksCache.get(key) {
+            val page = playlistTracksCache.get(key) {
                 pluginManager.withScope {
                     plugin.use {
                         metadataPlaylistAPI.getPlaylistTracks(
@@ -97,7 +102,19 @@ class PlaylistRepository(
                     }
                 }
             }
+            val hidden = database.settingsDataStore.data.first()[hiddenTracksKey(playlistId)].orEmpty()
+            page.withoutHiddenRecommendations(hidden)
         }
+
+    suspend fun hideRecommendation(playlistId: String, trackId: String) {
+        val key = hiddenTracksKey(playlistId)
+        database.settingsDataStore.edit { preferences ->
+            preferences[key] = preferences[key].orEmpty() + trackId
+        }
+    }
+
+    private fun hiddenTracksKey(playlistId: String) =
+        stringSetPreferencesKey("ignored_discover_weekly:$playlistId")
 
     suspend fun toggleSavedPlaylist(playlistId: String, currentIsSaved: Boolean) = plugin?.let { plugin ->
         if (currentIsSaved) {
@@ -107,4 +124,20 @@ class PlaylistRepository(
         }
         !currentIsSaved
     }
+}
+
+internal fun MetadataPlaylist.isSpotifyDiscoverWeekly(): Boolean {
+    val spotifyOwner = owner?.id.equals("spotify", ignoreCase = true) ||
+        owner?.externalUri.equals("spotify:user:spotify", ignoreCase = true)
+    return spotifyOwner && (
+        title.trim().equals("Discover Weekly", ignoreCase = true) ||
+            title.trim().equals("Scoperte della settimana", ignoreCase = true)
+        )
+}
+
+/** Keep the provider's page token, along with dates for the visible entries. */
+internal fun PaginationResult<MetadataTrack>.withoutHiddenRecommendations(hidden: Set<String>): PaginationResult<MetadataTrack> {
+    if (hidden.isEmpty() || items.none { it.id in hidden }) return this
+    val visible = items.indices.filter { items[it].id !in hidden }
+    return copy(items = visible.map(items::get), itemAddedAt = itemAddedAt?.let { dates -> visible.map(dates::getOrNull) })
 }

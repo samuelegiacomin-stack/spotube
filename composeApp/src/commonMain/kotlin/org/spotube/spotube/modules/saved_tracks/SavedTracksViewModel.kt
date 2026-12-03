@@ -132,6 +132,7 @@ class SavedTracksViewModel(
     val blacklistedArtistIds: StateFlow<Set<String>> = _blacklistedArtistIds.asStateFlow()
 
     private val _tracksToAddToPlaylist = MutableStateFlow<List<MetadataTrack>>(emptyList())
+    val tracksToAddToPlaylist = _tracksToAddToPlaylist.asStateFlow()
     private val _showAddToPlaylistPicker = MutableStateFlow(false)
     val showAddToPlaylistPicker: StateFlow<Boolean> = _showAddToPlaylistPicker.asStateFlow()
 
@@ -246,6 +247,7 @@ class SavedTracksViewModel(
     fun handleTrackOptionsAction(track: MetadataTrack, action: TrackOptionsAction) {
         viewModelScope.launch {
             when (action) {
+                TrackOptionsAction.HideRecommendation -> Unit
                 is TrackOptionsAction.StartRadio -> {}
                 TrackOptionsAction.PlayNext -> remotePlaybackController.requestTrackPlayNext(track)
 
@@ -264,7 +266,7 @@ class SavedTracksViewModel(
                     }?.let { audioPlayerQueue.removeFromQueue(it) }
                 }
 
-                TrackOptionsAction.SaveFavorite, TrackOptionsAction.ToggleFavorite -> Unit
+                TrackOptionsAction.ToggleFavorite -> repository.toggleSavedTrack(track.id)
                 is TrackOptionsAction.Download -> downloadManager.enqueue(track)
                 is TrackOptionsAction.ToggleBlacklist -> toggleTrackBlacklist(track)
                 is TrackOptionsAction.Share -> {

@@ -58,6 +58,7 @@ fun SavedTracksScreen(
     val currentUserId by viewModel.currentUserId.collectAsStateWithLifecycle()
     val trackOptionsContext by viewModel.trackOptionsContext.collectAsStateWithLifecycle()
     val showAddToPlaylistPicker by viewModel.showAddToPlaylistPicker.collectAsStateWithLifecycle()
+    val tracksToAddToPlaylist by viewModel.tracksToAddToPlaylist.collectAsStateWithLifecycle()
 
     val dataState = state as? SavedTracksScreenState.Data
     val isPlaying = currentCollectionEntry is QueueCollectionEntry.SavedTracks &&
@@ -113,6 +114,7 @@ fun SavedTracksScreen(
             AddToPlaylistPicker(
                 visible = showAddToPlaylistPicker,
                 currentUserId = currentUserId,
+                trackId = tracksToAddToPlaylist.singleOrNull()?.id,
                 onDismiss = viewModel::dismissAddToPlaylistPicker,
                 onPlaylistSelected = viewModel::addTracksToPlaylist)
         })

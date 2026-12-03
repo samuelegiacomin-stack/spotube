@@ -70,7 +70,6 @@ import org.spotube.spotube.core.navigation.NavigationCommands
 import org.spotube.spotube.core.navigation.Routes
 import org.spotube.spotube.core.i18n.getString
 import spotube.composeapp.generated.resources.player_track_action_failed
-import spotube.composeapp.generated.resources.playlist_write_failed
 import spotube.composeapp.generated.resources.player_radio_unavailable
 import spotube.composeapp.generated.resources.player_radio_started
 import spotube.composeapp.generated.resources.search_error_no_metadata_plugin
@@ -104,8 +103,6 @@ data class PlayerOptionsUiState(
     val isInJam: Boolean = false,
     val isJamGuest: Boolean = false,
     val playlistTrack: MetadataTrack? = null,
-    val isAddingToPlaylist: Boolean = false,
-    val playlistError: String? = null,
     val isStartingRadio: Boolean = false,
     val isMoreOptionsMenuOpen: Boolean = false,
     val isMoreOptionsSheetOpen: Boolean = false,
@@ -186,9 +183,8 @@ class PlayerOptionsViewModel(
 
     fun handleTrackAction(track: MetadataTrack, action: TrackOptionsAction) {
         if (action == TrackOptionsAction.AddToPlaylist) {
-            if (_uiState.value.isAddingToPlaylist) return
             libraryRepository.clearPlaylistWriteError()
-            _uiState.update { it.copy(playlistTrack = track, playlistError = null) }
+            _uiState.update { it.copy(playlistTrack = track) }
             return
         }
         if (_uiState.value.isJamGuest && action in listOf(
@@ -209,12 +205,7 @@ class PlayerOptionsViewModel(
                         .firstOrNull { it.track.id == track.id }
                         ?.let { audioPlayerQueue.removeFromQueue(it) }
                     TrackOptionsAction.AddToJam -> remotePlaybackController.addTrackToJam(track)
-                    TrackOptionsAction.SaveFavorite -> savedTracksRepository.saveTracks(listOf(track.id))
-                    TrackOptionsAction.ToggleFavorite -> {
-                        if (track.id in savedTracksRepository.savedTracksIdsFlow.value) {
-                            savedTracksRepository.removeSavedTracks(listOf(track.id))
-                        } else savedTracksRepository.saveTracks(listOf(track.id))
-                    }
+                    TrackOptionsAction.ToggleFavorite -> savedTracksRepository.toggleSavedTrack(track.id)
                     TrackOptionsAction.Download -> {
                         val download = downloadManager.downloadsFlow.value.lastOrNull { it.track?.id == track.id }
                         when (download?.status) {
@@ -233,7 +224,7 @@ class PlayerOptionsViewModel(
                     TrackOptionsAction.ToggleBlacklist -> blacklistRepository.toggleTrack(track)
                     TrackOptionsAction.Share -> track.externalUri?.takeIf { it.isNotBlank() }
                         ?.let { shareService.share(it, track.title) }
-                    TrackOptionsAction.AddToPlaylist -> Unit
+                    TrackOptionsAction.AddToPlaylist, TrackOptionsAction.HideRecommendation -> Unit
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -273,37 +264,11 @@ class PlayerOptionsViewModel(
     }
 
     fun dismissPlaylistPicker() {
-        if (!_uiState.value.isAddingToPlaylist) {
-            _uiState.update { it.copy(playlistTrack = null, playlistError = null) }
-        }
-    }
-
-    fun dismissPlaylistError() {
-        _uiState.update { it.copy(playlistError = null) }
+        _uiState.update { it.copy(playlistTrack = null) }
     }
 
     fun cancelCurrentDownload() {
         _uiState.value.currentDownload?.let { downloadManager.cancel(it.id) }
-    }
-
-    fun addCurrentTrackToPlaylist(playlistId: String) {
-        val track = _uiState.value.playlistTrack ?: return
-        if (_uiState.value.isAddingToPlaylist) return
-        _uiState.update { it.copy(isAddingToPlaylist = true, playlistError = null) }
-        viewModelScope.launch {
-            try {
-                libraryRepository.addTracksToPlaylist(playlistId, listOf(track.id))
-                _uiState.update { it.copy(playlistTrack = null) }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                val message = libraryRepository.playlistWriteErrorFlow.value
-                    ?: (getString(Res.string.playlist_write_failed) + ": " + error.message.orEmpty())
-                _uiState.update { it.copy(playlistError = message) }
-            } finally {
-                _uiState.update { it.copy(isAddingToPlaylist = false) }
-            }
-        }
     }
 
     private var sleepTimerJob: Job? = null

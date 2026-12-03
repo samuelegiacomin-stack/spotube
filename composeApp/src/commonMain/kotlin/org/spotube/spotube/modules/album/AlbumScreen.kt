@@ -57,6 +57,7 @@ fun AlbumScreen(
     val currentUserId by viewModel.currentUserId.collectAsStateWithLifecycle()
     val trackOptionsContext by viewModel.trackOptionsContext.collectAsStateWithLifecycle()
     val showAddToPlaylistPicker by viewModel.showAddToPlaylistPicker.collectAsStateWithLifecycle()
+    val tracksToAddToPlaylist by viewModel.tracksToAddToPlaylist.collectAsStateWithLifecycle()
 
     val dataState = state as? AlbumScreenState.Data
     val album = dataState?.album
@@ -118,6 +119,7 @@ fun AlbumScreen(
             AddToPlaylistPicker(
                 visible = showAddToPlaylistPicker,
                 currentUserId = currentUserId,
+                trackId = tracksToAddToPlaylist.singleOrNull()?.id,
                 onDismiss = viewModel::dismissAddToPlaylistPicker,
                 onPlaylistSelected = viewModel::addTracksToPlaylist)
         })

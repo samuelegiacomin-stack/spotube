@@ -225,6 +225,7 @@ fun SearchScreen(viewModel: SearchScreenViewModel = koinViewModel()) {
     fun handleTrackOptionsAction(track: MetadataTrack, action: TrackOptionsAction) {
         scope.launch {
             when (action) {
+                TrackOptionsAction.HideRecommendation -> Unit
                 is TrackOptionsAction.StartRadio -> {}
                 TrackOptionsAction.PlayNext -> remotePlaybackController.requestTrackPlayNext(track)
 
@@ -243,7 +244,6 @@ fun SearchScreen(viewModel: SearchScreenViewModel = koinViewModel()) {
                     }?.let { audioPlayerQueue.removeFromQueue(it) }
                 }
 
-                TrackOptionsAction.SaveFavorite -> viewModel.saveTrackAsFavorite(track.id)
                 is TrackOptionsAction.ToggleFavorite -> viewModel.toggleTrackIsFavorite(track.id)
                 is TrackOptionsAction.Download -> downloadsViewModel.downloadTrack(track)
                 is TrackOptionsAction.ToggleBlacklist -> toggleTrackBlacklist(track)
@@ -514,6 +514,7 @@ fun SearchScreen(viewModel: SearchScreenViewModel = koinViewModel()) {
         AddToPlaylistPicker(
             visible = showAddToPlaylistPicker,
             currentUserId = currentUserId,
+            trackId = tracksToAddToPlaylist.singleOrNull()?.id,
             onDismiss = { showAddToPlaylistPicker = false },
             onPlaylistSelected = { playlistId ->
                 scope.launch {

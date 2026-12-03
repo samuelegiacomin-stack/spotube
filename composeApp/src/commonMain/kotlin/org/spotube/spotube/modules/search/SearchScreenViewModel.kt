@@ -588,19 +588,8 @@ class SearchScreenViewModel(
     val savedTrackIds
         get() = savedTracksRepository.savedTracksIdsFlow
 
-    fun saveTrackAsFavorite(trackId: String) {
-        viewModelScope.launch { savedTracksRepository.saveTracks(listOf(trackId)) }
-    }
-
     fun toggleTrackIsFavorite(trackId: String) {
-        viewModelScope.launch {
-            val savedIds = savedTrackIds.value
-            if (savedIds.contains(trackId)) {
-                savedTracksRepository.removeSavedTracks(listOf(trackId))
-            } else {
-                savedTracksRepository.saveTracks(listOf(trackId))
-            }
-        }
+        viewModelScope.launch { savedTracksRepository.toggleSavedTrack(trackId) }
     }
 
     private suspend fun saveRecentSearch(query: String) {

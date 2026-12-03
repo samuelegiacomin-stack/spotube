@@ -33,6 +33,9 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.flow.update
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SavedTracksRepository(
@@ -108,6 +111,13 @@ class SavedTracksRepository(
         }
     }
 
+    private val favoriteToggleLock = Mutex()
+
+    suspend fun toggleSavedTrack(id: String) = favoriteToggleLock.withLock {
+        if (isSavedTracks(listOf(id)).first()) removeSavedTracks(listOf(id))
+        else saveTracks(listOf(id))
+    }
+
     suspend fun saveTracks(ids: List<String>) {
         authPlugin?.let { plugin ->
             pluginManager.withScope {
@@ -117,7 +127,7 @@ class SavedTracksRepository(
             }
             savedTracksCache.invalidateAll()
             totalCountCache.invalidateAll()
-            savedTrackIds.value += ids.toSet()
+            savedTrackIds.update { it + ids }
             _libraryChanges.value++
         }
     }
@@ -131,7 +141,7 @@ class SavedTracksRepository(
             }
             savedTracksCache.invalidateAll()
             totalCountCache.invalidateAll()
-            savedTrackIds.value -= ids.toSet()
+            savedTrackIds.update { it - ids.toSet() }
             _libraryChanges.value++
         }
     }

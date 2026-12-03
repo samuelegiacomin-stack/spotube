@@ -37,7 +37,7 @@ class MediaSwipeTest {
                     QueueSwipeRow(
                         onEnqueue = { actions.add("queue") },
                         onPlayNext = { actions.add("play-next") },
-                        onSaveFavorite = { actions.add("favorite") },
+                        onToggleFavorite = { actions.add("favorite") },
                         onSaveToPlaylist = { actions.add("playlist") },
                         enabled = true,
                     ) {

@@ -17,15 +17,6 @@
 
 package org.spotube.spotube.modules.library.playlist
 
-
-import org.spotube.spotube.core.ui.misc.itemsWithUniqueKeys
-import org.spotube.spotube.core.ui.component.AdaptiveDialogBottomSheet
-import org.spotube.millennium.composables.MillenniumIcon
-import org.spotube.millennium.composables.MillenniumButton
-import org.spotube.millennium.composables.MillenniumButtonStyle
-import org.spotube.millennium.composables.MillenniumDialog
-import org.spotube.millennium.composables.MillenniumModalBottomSheet
-import org.spotube.millennium.composables.MillenniumTextField
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,151 +28,145 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
-
-import org.spotube.spotube.core.ui.theming.AppTheme
-import com.composeunstyled.SheetDetent
-import com.composeunstyled.Text
-import com.composeunstyled.rememberModalBottomSheetState
-import com.composeunstyled.currentWindowWidthBreakpoint
-import org.spotube.millennium.adaptive.WindowBreakpoints
-import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import org.koin.compose.viewmodel.koinViewModel
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
-import org.spotube.plugin_interfaces.plugin_apis.metadata.playlist.MetadataPlaylist
-import org.spotube.spotube.modules.library.LibraryRepository
-import org.spotube.spotube.resources.iconsax.Iconsax
-import org.spotube.spotube.resources.iconsax.IconsaxFilterSearch
-import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.launch
-import org.koin.compose.koinInject
+import com.composeunstyled.Text
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
-import spotube.composeapp.generated.resources.Res
-import spotube.composeapp.generated.resources.library_add_to_playlist_empty
-import spotube.composeapp.generated.resources.library_add_to_playlist_loading
-import spotube.composeapp.generated.resources.library_add_to_playlist_search_content_description
-import spotube.composeapp.generated.resources.library_add_to_playlist_search_placeholder
-import spotube.composeapp.generated.resources.library_add_to_playlist_title
-import spotube.composeapp.generated.resources.library_local_tracks_count
-import spotube.composeapp.generated.resources.common_cancel
-import spotube.composeapp.generated.resources.playlist_write_pending
-import spotube.composeapp.generated.resources.playlist_count_unknown
+import org.koin.compose.viewmodel.koinViewModel
+import org.spotube.millennium.composables.MillenniumButton
+import org.spotube.millennium.composables.MillenniumButtonStyle
+import org.spotube.millennium.composables.MillenniumIcon
+import org.spotube.millennium.composables.MillenniumTextField
+import org.spotube.plugin_interfaces.plugin_apis.metadata.playlist.MetadataPlaylist
+import org.spotube.spotube.core.ui.component.AdaptiveDialogBottomSheet
+import org.spotube.spotube.core.ui.misc.itemsWithUniqueKeys
+import org.spotube.spotube.core.ui.theming.AppTheme
+import org.spotube.spotube.resources.iconsax.Iconsax
+import org.spotube.spotube.resources.iconsax.IconsaxAddSquare
+import org.spotube.spotube.resources.iconsax.IconsaxCheckSquare
+import org.spotube.spotube.resources.iconsax.IconsaxFilterSearch
+import spotube.composeapp.generated.resources.*
 
 @Composable
 fun AddToPlaylistPicker(
     visible: Boolean,
     currentUserId: String?,
     onDismiss: () -> Unit,
-    onPlaylistSelected: (String) -> Unit,
+    onPlaylistSelected: (String) -> Unit = {},
     modifier: Modifier = Modifier,
-    libraryRepository: LibraryRepository = koinInject()) {
+    trackId: String? = null,
+) {
     if (!visible) return
 
-    val isLargeScreen = currentWindowWidthBreakpoint() isAtLeast WindowBreakpoints.Medium
-
     val viewModel: PlaylistPickerViewModel = koinViewModel()
-    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val loaded by viewModel.uiState.collectAsStateWithLifecycle()
+    val state = loaded.takeIf { it.trackId == trackId } ?: PlaylistPickerState(trackId = trackId)
+    val managed = trackId != null
+    val isBusy = state.saving || state.pendingPlaylistId != null
 
-    LaunchedEffect(visible, currentUserId) {
-        viewModel.load(currentUserId)
+    LaunchedEffect(currentUserId, trackId) {
+        viewModel.load(currentUserId, trackId)
     }
 
-    val content: @Composable () -> Unit = {
-        Column(modifier = Modifier.fillMaxSize()) {
-            state.error?.let { Text(it, color = AppTheme.colors.error) }
-            if (state.pendingPlaylistId != null) Text(stringResource(Res.string.playlist_write_pending))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MillenniumIcon(
-                    imageVector = Iconsax.IconsaxFilterSearch,
-                    contentDescription = stringResource(Res.string.library_add_to_playlist_search_content_description))
-                MillenniumTextField(
-                    state = viewModel.query,
-                    
-                    modifier = Modifier.weight(1f),
-                    placeholder = stringResource(Res.string.library_add_to_playlist_search_placeholder))
-            }
-
-            PlaylistPickerContent(
-                playlists = state.playlists,
-                isLoading = state.loading,
-                counts = state.counts,
-                enabled = state.pendingPlaylistId == null,
-                onPlaylistSelected = { playlistId ->
-                    onPlaylistSelected(playlistId)
-                })
-        }
-    }
-
-    val pickerTitle = stringResource(Res.string.library_add_to_playlist_title)
+    val title = stringResource(
+        if (managed) Res.string.playlist_manage_track_membership else Res.string.library_add_to_playlist_title,
+    )
     AdaptiveDialogBottomSheet(
-        onDismiss = onDismiss,
+        onDismiss = { if (!isBusy) onDismiss() },
         modifier = modifier,
-        dialogTitle = pickerTitle,
-        title = { Text(pickerTitle, style = AppTheme.typography.headlineSmall) },
+        dialogTitle = title,
+        title = { Text(title, style = AppTheme.typography.headlineSmall) },
         actions = {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End) {
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+            ) {
                 MillenniumButton(
                     onClick = onDismiss,
-                    style = MillenniumButtonStyle.Secondary) {
-                    Text(stringResource(Res.string.common_cancel))
+                    enabled = !isBusy,
+                    style = MillenniumButtonStyle.Secondary,
+                ) { Text(stringResource(Res.string.common_cancel)) }
+                if (managed) {
+                    MillenniumButton(
+                        enabled = !isBusy && state.edits.isNotEmpty(),
+                        onClick = { viewModel.saveMembership(onDismiss) },
+                    ) { Text(stringResource(Res.string.common_save)) }
                 }
             }
-        }) {
-        Box(modifier = Modifier.fillMaxWidth().height(400.dp)) {
-            content()
+        },
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().height(400.dp)) {
+            state.error?.let { Text(it, color = AppTheme.colors.error) }
+            if (isBusy) {
+                Text(stringResource(if (managed) Res.string.playlist_membership_saving else Res.string.playlist_write_pending))
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                MillenniumIcon(
+                    imageVector = Iconsax.IconsaxFilterSearch,
+                    contentDescription = stringResource(Res.string.library_add_to_playlist_search_content_description),
+                )
+                MillenniumTextField(
+                    state = viewModel.query,
+                    modifier = Modifier.weight(1f),
+                    placeholder = stringResource(Res.string.library_add_to_playlist_search_placeholder),
+                )
+            }
+            PlaylistPickerContent(
+                state = state,
+                managed = managed,
+                enabled = !isBusy,
+                onPlaylistSelected = if (managed) viewModel::toggleMembership else onPlaylistSelected,
+            )
         }
     }
 }
 
 @Composable
 private fun PlaylistPickerContent(
-    playlists: List<MetadataPlaylist>,
-    isLoading: Boolean,
-    counts: Map<String, Int>,
+    state: PlaylistPickerState,
+    managed: Boolean,
     enabled: Boolean,
-    onPlaylistSelected: (String) -> Unit) {
-    if (isLoading) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    onPlaylistSelected: (String) -> Unit,
+) {
+    when {
+        state.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text(stringResource(Res.string.library_add_to_playlist_loading))
         }
-    } else if (playlists.isEmpty()) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        state.playlists.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text(stringResource(Res.string.library_add_to_playlist_empty))
         }
-    } else {
-        LazyColumn(
+        else -> LazyColumn(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            itemsWithUniqueKeys(playlists, id = { it.id }) { playlist ->
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            itemsWithUniqueKeys(state.playlists, id = { it.id }) { playlist ->
+                val selected = state.edits[playlist.id] ?: state.membership[playlist.id]
                 PlaylistPickerRow(
                     playlist = playlist,
-                    count = counts[playlist.id],
+                    count = state.counts[playlist.id],
+                    managed = managed,
+                    selected = selected,
+                    unavailable = playlist.id in state.unavailable,
                     enabled = enabled,
-                    onClick = { onPlaylistSelected(playlist.id) })
+                    onClick = { onPlaylistSelected(playlist.id) },
+                )
             }
         }
     }
@@ -191,48 +176,63 @@ private fun PlaylistPickerContent(
 private fun PlaylistPickerRow(
     playlist: MetadataPlaylist,
     count: Int?,
+    managed: Boolean,
+    selected: Boolean?,
+    unavailable: Boolean,
     enabled: Boolean,
-    onClick: () -> Unit) {
+    onClick: () -> Unit,
+) {
+    val rowAction = if (managed) {
+        Modifier.toggleable(
+            value = selected == true,
+            enabled = enabled && selected != null,
+            role = Role.Checkbox,
+            onValueChange = { onClick() },
+        )
+    } else Modifier.clickable(enabled = enabled, onClick = onClick)
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 8.dp),
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+            .then(rowAction).padding(horizontal = 8.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
         val imageUrl = playlist.thumbnails.firstOrNull()?.url
         if (imageUrl != null) {
             AsyncImage(
                 model = imageUrl,
-                contentDescription = playlist.title,
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(RoundedCornerShape(8.dp)),
-                contentScale = ContentScale.Crop)
+                contentDescription = null,
+                modifier = Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)),
+                contentScale = ContentScale.Crop,
+            )
         } else {
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(RoundedCornerShape(8.dp)),
-                contentAlignment = Alignment.Center) {
-                Text(
-                    text = playlist.title.take(1).uppercase(),
-                    style = AppTheme.typography.titleMedium)
+            Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                Text(playlist.title.take(1).uppercase(), style = AppTheme.typography.titleMedium)
             }
         }
-
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = playlist.title,
                 style = AppTheme.typography.bodyLarge,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis)
+                overflow = TextOverflow.Ellipsis,
+            )
             Text(
-                text = if (count != null) pluralStringResource(Res.plurals.library_local_tracks_count, count, count)
-                    else stringResource(Res.string.playlist_count_unknown),
+                text = when {
+                    managed && unavailable -> stringResource(Res.string.playlist_membership_unavailable)
+                    managed && selected == null -> stringResource(Res.string.playlist_membership_checking)
+                    count != null -> pluralStringResource(Res.plurals.library_local_tracks_count, count, count)
+                    else -> stringResource(Res.string.playlist_count_unknown)
+                },
                 style = AppTheme.typography.bodySmall,
-                color = AppTheme.colors.onSurfaceVariant)
+                color = AppTheme.colors.onSurfaceVariant,
+            )
+        }
+        if (managed && selected != null) {
+            MillenniumIcon(
+                imageVector = if (selected) Iconsax.IconsaxCheckSquare else Iconsax.IconsaxAddSquare,
+                contentDescription = null,
+                tint = if (selected) AppTheme.colors.primary else AppTheme.colors.onSurfaceVariant,
+            )
         }
     }
 }

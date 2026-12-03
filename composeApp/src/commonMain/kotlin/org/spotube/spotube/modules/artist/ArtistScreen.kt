@@ -118,6 +118,7 @@ fun ArtistScreen(
     val currentUserId by viewModel.currentUserId.collectAsStateWithLifecycle()
     val trackOptionsContext by viewModel.trackOptionsContext.collectAsStateWithLifecycle()
     val showAddToPlaylistPicker by viewModel.showAddToPlaylistPicker.collectAsStateWithLifecycle()
+    val tracksToAddToPlaylist by viewModel.tracksToAddToPlaylist.collectAsStateWithLifecycle()
 
     Column(
         modifier = Modifier
@@ -257,6 +258,7 @@ fun ArtistScreen(
         AddToPlaylistPicker(
             visible = showAddToPlaylistPicker,
             currentUserId = currentUserId,
+            trackId = tracksToAddToPlaylist.singleOrNull()?.id,
             onDismiss = viewModel::dismissAddToPlaylistPicker,
             onPlaylistSelected = viewModel::addTracksToPlaylist
         )

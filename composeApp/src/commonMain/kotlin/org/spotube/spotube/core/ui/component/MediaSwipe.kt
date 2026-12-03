@@ -30,9 +30,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Job
@@ -52,15 +50,16 @@ import org.spotube.spotube.resources.iconsax.IconsaxNext
 import org.spotube.spotube.resources.iconsax.IconsaxPrevious
 import spotube.composeapp.generated.resources.Res
 import spotube.composeapp.generated.resources.player_add_to_queue_content_description
-import spotube.composeapp.generated.resources.track_options_add_to_playlist
 import spotube.composeapp.generated.resources.track_options_play_next
 import spotube.composeapp.generated.resources.track_options_save_as_favorite
+import spotube.composeapp.generated.resources.track_options_remove_from_favorites
+import spotube.composeapp.generated.resources.playlist_manage_track_membership
 
 @Composable
 internal fun QueueSwipeRow(
     onEnqueue: (() -> Unit)?,
     onPlayNext: (() -> Unit)? = null,
-    onSaveFavorite: (() -> Unit)? = null,
+    onToggleFavorite: (() -> Unit)? = null,
     onSaveToPlaylist: (() -> Unit)? = null,
     isFavorite: Boolean = false,
     enabled: Boolean = getPlatform().type == PlatformType.IOS,
@@ -73,15 +72,16 @@ internal fun QueueSwipeRow(
     val distance = remember { mutableFloatStateOf(0f) }
     val widthFraction = remember { mutableFloatStateOf(0f) }
     val preview = remember { mutableIntStateOf(0) }
-    val toRight = preview.intValue > 0
+    val toRight = widthFraction.floatValue > 0f
+    val armed = preview.intValue != 0
     val deep = kotlin.math.abs(preview.intValue) == 2
-    val ink = if (deep) AppTheme.colors.onPrimary else AppTheme.colors.onPrimaryContainer
+    val ink = if (armed) AppTheme.colors.onPrimary else AppTheme.colors.onPrimaryContainer
     Box(
         Modifier.fillMaxWidth().clipToBounds()
-            .mediaSwipe(distance, widthFraction, onSaveFavorite, onEnqueue, onSaveToPlaylist, onPlayNext,
+            .mediaSwipe(distance, widthFraction, onToggleFavorite, onEnqueue, onSaveToPlaylist, onPlayNext,
                 preview = preview),
     ) {
-        if (preview.intValue != 0 && kotlin.math.abs(widthFraction.floatValue) > .015f) {
+        if (kotlin.math.abs(widthFraction.floatValue) > .015f) {
             val icon = when {
                 toRight && deep -> Iconsax.IconsaxNext
                 toRight -> Iconsax.IconsaxAddSquare
@@ -92,7 +92,8 @@ internal fun QueueSwipeRow(
             val label = stringResource(when {
                 toRight && deep -> Res.string.track_options_play_next
                 toRight -> Res.string.player_add_to_queue_content_description
-                deep -> Res.string.track_options_add_to_playlist
+                deep -> Res.string.playlist_manage_track_membership
+                isFavorite -> Res.string.track_options_remove_from_favorites
                 else -> Res.string.track_options_save_as_favorite
             })
             Box(Modifier.matchParentSize().drawWithContent {
@@ -103,14 +104,15 @@ internal fun QueueSwipeRow(
                 Row(
                     Modifier.align(if (toRight) Alignment.CenterStart else Alignment.CenterEnd)
                         .padding(horizontal = 8.dp)
-                        .background(if (deep) AppTheme.colors.primary else AppTheme.colors.primaryContainer, CircleShape)
+                        .graphicsLayer { alpha = if (armed) 1f else .62f }
+                        .background(if (armed) AppTheme.colors.primary else AppTheme.colors.primaryContainer, CircleShape)
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (toRight) MillenniumIcon(icon, contentDescription = null, tint = ink,
                         modifier = Modifier.size(19.dp))
-                    if (kotlin.math.abs(widthFraction.floatValue) >= .21f) {
+                    if (armed) {
                         BasicText(label, style = AppTheme.typography.labelMedium.copy(color = ink),
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
@@ -175,8 +177,8 @@ private fun Modifier.mediaSwipe(
     val rightEnabled = onRight != null
     if (!leftEnabled && !rightEnabled) return this
 
-    val haptic = LocalHapticFeedback.current
-    return pointerInput(leftEnabled, rightEnabled, cover, haptic) {
+    val feedback = rememberSwipeThresholdFeedback()
+    return pointerInput(leftEnabled, rightEnabled, cover, feedback) {
         coroutineScope {
             var settle: Job? = null
             var drag = 0f
@@ -193,6 +195,7 @@ private fun Modifier.mediaSwipe(
                 else -> 0
             }
             fun reset() {
+                preview?.intValue = 0
                 settle = launch {
                     animate(distance.floatValue, 0f,
                         animationSpec = spring(dampingRatio = .83f, stiffness = Spring.StiffnessMediumLow)
@@ -213,12 +216,8 @@ private fun Modifier.mediaSwipe(
                         if (rightEnabled) limit else 0f)
                     update(drag)
                     val stage = level(drag)
-                    preview?.intValue = if (stage != 0) stage else when {
-                        drag > 0f -> 1
-                        drag < 0f -> -1
-                        else -> 0
-                    }
-                    if (stage != 0 && stage != armed) haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                    preview?.intValue = stage
+                    if (stage != 0 && stage != armed) feedback(kotlin.math.abs(stage) == 2)
                     armed = stage
                 },
                 onDragEnd = {
@@ -235,3 +234,6 @@ private fun Modifier.mediaSwipe(
         }
     }
 }
+
+@Composable
+internal expect fun rememberSwipeThresholdFeedback(): (deep: Boolean) -> Unit

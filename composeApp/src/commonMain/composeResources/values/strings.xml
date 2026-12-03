@@ -1156,4 +1156,11 @@
     <string name="playlist_write_timeout">Spotify did not confirm in time. Check the playlist on Spotify before trying again.</string>
     <string name="downloads_status_playback_wait">Waiting to give priority to playback</string>
     <string name="playlist_write_confirmed">Spotify updated and verified</string>
+    <string name="playlist_manage_track_membership">Manage playlists</string>
+    <string name="playlist_membership_saving">Saving and verifying your changes…</string>
+    <string name="playlist_membership_saved">Playlists updated</string>
+    <string name="playlist_membership_unconfirmed">Some changes could not be verified. Select Save to check again.</string>
+    <string name="playlist_membership_unavailable">Could not check this playlist</string>
+    <string name="playlist_membership_checking">Checking playlist…</string>
+    <string name="playlist_hide_recommendation">Not interested</string>
 </resources>

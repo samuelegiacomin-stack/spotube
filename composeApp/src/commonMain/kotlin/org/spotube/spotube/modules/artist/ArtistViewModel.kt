@@ -106,6 +106,7 @@ class ArtistViewModel(
     val blacklistedArtistIds: StateFlow<Set<String>> = _blacklistedArtistIds.asStateFlow()
 
     private val _tracksToAddToPlaylist = MutableStateFlow<List<MetadataTrack>>(emptyList())
+    val tracksToAddToPlaylist = _tracksToAddToPlaylist.asStateFlow()
     private val _showAddToPlaylistPicker = MutableStateFlow(false)
     val showAddToPlaylistPicker: StateFlow<Boolean> = _showAddToPlaylistPicker.asStateFlow()
 
@@ -306,6 +307,7 @@ class ArtistViewModel(
     fun handleTrackOptionsAction(track: MetadataTrack, action: TrackOptionsAction) {
         viewModelScope.launch {
             when (action) {
+                TrackOptionsAction.HideRecommendation -> Unit
                 is TrackOptionsAction.StartRadio -> {}
                 TrackOptionsAction.PlayNext -> remotePlaybackController.requestTrackPlayNext(track)
 
@@ -322,16 +324,8 @@ class ArtistViewModel(
                         (entry as? QueueEntry.StreamingTrack)?.track?.matchesTrack(track) == true
                     }?.let { audioPlayerQueue.removeFromQueue(it) }
                 }
-                TrackOptionsAction.SaveFavorite -> savedTracksRepository.saveTracks(listOf(track.id))
+                TrackOptionsAction.ToggleFavorite -> savedTracksRepository.toggleSavedTrack(track.id)
 
-                is TrackOptionsAction.ToggleFavorite -> {
-                    val savedIds = savedTrackIds.value
-                    if (savedIds.contains(track.id)) {
-                        savedTracksRepository.removeSavedTracks(listOf(track.id))
-                    } else {
-                        savedTracksRepository.saveTracks(listOf(track.id))
-                    }
-                }
                 is TrackOptionsAction.Download -> downloadManager.enqueue(track)
                 is TrackOptionsAction.ToggleBlacklist -> toggleTrackBlacklist(track)
                 is TrackOptionsAction.Share -> {

@@ -79,6 +79,7 @@ fun PlaylistScreen(
     val currentUserId by viewModel.currentUserId.collectAsStateWithLifecycle()
     val trackOptionsContext by viewModel.trackOptionsContext.collectAsStateWithLifecycle()
     val showAddToPlaylistPicker by viewModel.showAddToPlaylistPicker.collectAsStateWithLifecycle()
+    val tracksToAddToPlaylist by viewModel.tracksToAddToPlaylist.collectAsStateWithLifecycle()
     val editPlaylistFormState by viewModel.editPlaylistFormState.collectAsStateWithLifecycle()
     var showAddTracksDialog by remember { mutableStateOf(false) }
 
@@ -154,7 +155,9 @@ fun PlaylistScreen(
         onArtistClick = { navigationCommands.navigateTo(Routes.Artist(it.id)) },
         onAlbumClick = { navigationCommands.navigateTo(Routes.Album(it.id)) },
         onTrackOptionsAction = viewModel::handleTrackOptionsAction,
-        trackOptionsState = trackOptionsContext::stateFor,
+        trackOptionsState = { track ->
+            trackOptionsContext.stateFor(track).copy(canHideRecommendation = playlist?.isSpotifyDiscoverWeekly() == true)
+        },
         onBulkDownload = viewModel::downloadTracks,
         onBulkAddToQueue = viewModel::addTracksToQueue,
         onBulkPlayNext = viewModel::playTracksNext,
@@ -185,6 +188,7 @@ fun PlaylistScreen(
             AddToPlaylistPicker(
                 visible = showAddToPlaylistPicker,
                 currentUserId = currentUserId,
+                trackId = tracksToAddToPlaylist.singleOrNull()?.id,
                 onDismiss = viewModel::dismissAddToPlaylistPicker,
                 onPlaylistSelected = viewModel::addTracksToPlaylist)
 
