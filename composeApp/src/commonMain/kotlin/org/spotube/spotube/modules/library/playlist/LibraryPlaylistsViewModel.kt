@@ -25,12 +25,16 @@ import org.spotube.spotube.core.di.injectLogger
 import org.spotube.spotube.modules.library.LibraryRepository
 import org.spotube.spotube.modules.library.LibraryState
 import org.spotube.spotube.modules.library.LibraryTab
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.flowOf
+import org.spotube.spotube.core.network.DeviceConnectivity
+import org.spotube.spotube.modules.playlist.OfflinePlaylistStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
@@ -93,7 +97,8 @@ sealed interface LibraryPlaylistsState {
 @OptIn(ExperimentalCoroutinesApi::class)
 class LibraryPlaylistsViewModel(
     private val repository: LibraryRepository,
-    private val libraryState: LibraryState
+    private val libraryState: LibraryState,
+    private val offlineStore: OfflinePlaylistStore,
 ) : ViewModel(), KoinComponent {
     private val logger by injectLogger<LibraryPlaylistsViewModel>()
 
@@ -112,26 +117,35 @@ class LibraryPlaylistsViewModel(
         viewModelScope.launch {
             combine(
                 repository.pluginManager.selectedMetadataPlugin
-                    .filterNotNull()
-                    .flatMapLatest { it.loggedInFlow }
+                    .flatMapLatest { it?.loggedInFlow ?: flowOf(false) }
                     .distinctUntilChanged(),
-                repository.savedPlaylistIdsFlow
-            ) { _, _ -> }.collect {
+                repository.savedPlaylistIdsFlow,
+                DeviceConnectivity.online,
+            ) { _, _, _ -> }.collectLatest {
                 loadInitialData()
             }
         }
     }
 
-    private suspend fun loadInitialData() = runCatching {
-        _state.value = LibraryPlaylistsState.Loading
-        val result = repository.savedPlaylists()
-        _state.value = LibraryPlaylistsState.Data.Loaded(
-            allItems = result?.items ?: emptyList(),
-            nextPagination = result?.nextPagination
-        )
-    }.onFailure { e ->
-        logger.e(e) { "Failed to load playlists" }
-        _state.value = LibraryPlaylistsState.Error(e.message ?: getString(Res.string.common_unknown_error))
+    private suspend fun loadInitialData() {
+        if (!DeviceConnectivity.online.value) {
+            _state.value = LibraryPlaylistsState.Data.Loaded(allItems = offlineStore.playlists())
+            return
+        }
+        try {
+            val result = repository.savedPlaylists()
+            _state.value = LibraryPlaylistsState.Data.Loaded(
+                allItems = result?.items.orEmpty(),
+                nextPagination = result?.nextPagination,
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            logger.e(e) { "Failed to load playlists" }
+            val offline = offlineStore.playlists()
+            _state.value = if (offline.isNotEmpty()) LibraryPlaylistsState.Data.Loaded(allItems = offline)
+                else LibraryPlaylistsState.Error(e.message ?: getString(Res.string.common_unknown_error))
+        }
     }
 
     suspend fun loadMoreData() = runCatching {

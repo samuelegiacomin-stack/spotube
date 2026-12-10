@@ -74,6 +74,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
@@ -174,6 +175,7 @@ enum class TrackSortOption(val label: StringResource) {
 @Composable
 fun TrackList(
     tracks: List<MetadataTrack> = emptyList(),
+    unavailableTrackIds: Set<String> = emptySet(),
     error: String? = null,
     hasMore: Boolean = false,
     isLoading: Boolean = false,
@@ -272,8 +274,9 @@ fun TrackList(
 
     val trackRow: @Composable (Int, MetadataTrack) -> Unit = { displayedIndex, track ->
         val options = trackOptionsState(track)
+        val isUnavailable = track.id in unavailableTrackIds
         QueueSwipeRow(
-            enabled = getPlatform().type == PlatformType.IOS && !isSelectionMode && !isJamGuest,
+            enabled = getPlatform().type == PlatformType.IOS && !isSelectionMode && !isJamGuest && !isUnavailable,
             onEnqueue = { onTrackOptionsAction(track, TrackOptionsAction.AddToQueue) },
             onPlayNext = { onTrackOptionsAction(track, TrackOptionsAction.PlayNext) },
             onToggleFavorite = { onTrackOptionsAction(track, TrackOptionsAction.ToggleFavorite) },
@@ -301,7 +304,7 @@ fun TrackList(
                             }
                     } else if (isJamGuest) {
                         onTrackOptionsAction(track, TrackOptionsAction.AddToJam)
-                    } else {
+                    } else if (!isUnavailable) {
                         onTrackClick(track)
                     }
                 },
@@ -333,7 +336,8 @@ fun TrackList(
                 onShowOptionsClick = { selectedTrackForOptions = track },
                 onArtistClick = onArtistClick,
                 onAlbumClick = onAlbumClick,
-                onArtistsOverflowClick = { onArtistsOverflowClick(track) })
+                onArtistsOverflowClick = { onArtistsOverflowClick(track) },
+                modifier = if (isUnavailable) Modifier.alpha(.42f) else Modifier)
         }
     }
 

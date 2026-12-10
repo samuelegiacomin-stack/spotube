@@ -67,6 +67,7 @@ fun PlaylistScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val downloadProgress by viewModel.downloadProgress.collectAsStateWithLifecycle()
+    val unavailableTrackIds by viewModel.unavailableTrackIds.collectAsStateWithLifecycle()
     val playbackUiState by viewModel.playbackUiState.collectAsStateWithLifecycle()
     val jamRoomService: JamRoomService = koinInject()
     val jamActive by jamRoomService.role.map { it != null }
@@ -88,7 +89,8 @@ fun PlaylistScreen(
     val owner = playlist?.owner
     val ownerName = owner?.displayName ?: owner?.username ?: stringResource(Res.string.playlist_owner_unknown)
     val ownerImageURL = owner?.thumbnails?.firstOrNull()?.url
-    val isOwner = currentUserId != null && playlist?.owner?.id == currentUserId
+    val isOffline = dataState?.isOffline == true
+    val isOwner = !isOffline && currentUserId != null && playlist?.owner?.id == currentUserId
     val artworkUrl = playlist?.thumbnails?.firstOrNull()?.url.orEmpty()
     val isPlaying = currentCollectionEntry?.id == playlistId &&
         playerState == PlayerState.PLAYING
@@ -132,18 +134,19 @@ fun PlaylistScreen(
         onPlay = viewModel::playPlaylist,
         onShufflePlay = viewModel::shufflePlayPlaylist,
         onAddToQueue = viewModel::addPlaylistToQueue,
-        onDownload = if (dataState != null) viewModel::downloadPlaylist else null,
+        onDownload = if (dataState != null && !isOffline) viewModel::downloadPlaylist else null,
         downloadProgress = downloadProgress,
         isPlaying = isPlaying,
         isFollowing = savedPlaylistIds.contains(playlistId),
         isFollowLoading = dataState?.isSaving == true,
         onFollowClick = viewModel::toggleSavedPlaylist,
-        showFollowButton = playlistId != "saved_tracks",
+        showFollowButton = !isOffline && playlistId != "saved_tracks",
         onEdit = if (isOwner) viewModel::showEditPlaylist else null,
         isLoading = isLoading,
         error = errorMessage,
         onRetry = { viewModel.refresh() },
         tracks = dataState?.tracks ?: emptyList(),
+        unavailableTrackIds = unavailableTrackIds,
         tracksByAddedAt = dataState?.tracksByAddedAt,
         hasMore = dataState?.nextPagination != null,
         isLoadingNextPage = state is PlaylistScreenState.Data.LoadingMore,

@@ -58,6 +58,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import okio.FileSystem
@@ -235,6 +236,18 @@ class DownloadManager(
                 persist()
             }
             trackIds - invalid
+        }
+    }
+
+    /** Return files that still exist, even if a Files edit occurred after catalog restore. */
+    internal suspend fun downloadedTrackPaths(trackIds: Set<String>): Map<String, String> {
+        ready.await()
+        return withContext(Dispatchers.IO) {
+            queueMutex.withLock {
+                buildMap {
+                    trackIds.forEach { id -> store.verifiedPath(catalog[id])?.let { put(id, it) } }
+                }
+            }
         }
     }
 

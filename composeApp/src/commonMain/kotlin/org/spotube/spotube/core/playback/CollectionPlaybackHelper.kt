@@ -28,6 +28,8 @@ import org.spotube.spotube.modules.playlist.PlaylistRepository
 import org.spotube.spotube.modules.saved_tracks.SavedTracksRepository
 import org.spotube.spotube.core.remote.RemoteCollectionType
 import kotlin.random.Random
+import org.spotube.spotube.core.network.DeviceConnectivity
+import org.spotube.spotube.modules.downloads.DownloadManager
 
 class CollectionPlaybackHelper(
     private val albumRepository: AlbumRepository,
@@ -35,7 +37,9 @@ class CollectionPlaybackHelper(
     private val savedTracksRepository: SavedTracksRepository,
     private val artistRepository: ArtistRepository,
     private val audioPlayerQueue: AudioPlayerQueue,
-    private val blacklistRepository: BlacklistRepository) {
+    private val blacklistRepository: BlacklistRepository,
+    private val downloadManager: DownloadManager,
+) {
     private val progressive = ProgressiveCollectionPlayback(audioPlayerQueue, ::filterPlayable)
 
     private suspend fun filterPlayable(tracks: List<MetadataTrack>): List<QueueEntry> {
@@ -96,6 +100,10 @@ class CollectionPlaybackHelper(
     }
 
     suspend fun playPlaylist(playlistId: String, shuffle: Boolean = false) {
+        if (!DeviceConnectivity.online.value) {
+            playOfflinePlaylist(playlistId, shuffle)
+            return
+        }
         if (!shuffle && audioPlayerQueue.isPlaylistPlaying(playlistId)) return
         val playShuffled = shuffle || audioPlayerQueue.isShuffling
         val collection = QueueCollectionEntry.Playlist(playlistId)
@@ -107,8 +115,8 @@ class CollectionPlaybackHelper(
         }
     }
 
-    suspend fun addPlaylistToQueue(playlistId: String) {
-        val entries = fetchAllPlaylistTracks(playlistId)
+    suspend fun addPlaylistToQueue(playlistId: String, offline: Boolean = !DeviceConnectivity.online.value) {
+        val entries = if (offline) fetchOfflinePlaylistTracks(playlistId) else fetchAllPlaylistTracks(playlistId)
         if (entries.isNotEmpty()) {
             audioPlayerQueue.addAllToQueue(
                 entries,
@@ -117,13 +125,18 @@ class CollectionPlaybackHelper(
     }
 
     suspend fun playPlaylistNext(playlistId: String) {
-        val entries = fetchAllPlaylistTracks(playlistId)
+        val entries = if (DeviceConnectivity.online.value) fetchAllPlaylistTracks(playlistId)
+            else fetchOfflinePlaylistTracks(playlistId)
         if (entries.isNotEmpty()) {
             audioPlayerQueue.addAllAfterCurrent(entries)
         }
     }
 
     suspend fun playPlaylistFromTrack(playlistId: String, track: MetadataTrack) {
+        if (!DeviceConnectivity.online.value) {
+            playOfflinePlaylist(playlistId, startTrack = track)
+            return
+        }
         // Tapping an item already in this collection must not refetch every page first.
         if (audioPlayerQueue.isPlaylistPlaying(playlistId)) {
             val queueIndex = audioPlayerQueue.getQueue().indexOfFirst { entry ->
@@ -143,6 +156,27 @@ class CollectionPlaybackHelper(
         }.coerceAtLeast(0)
 
         audioPlayerQueue.loadCollection(entries, startPosition, QueueCollectionEntry.Playlist(playlistId), audioPlayerQueue.isShuffling)
+    }
+
+    suspend fun playOfflinePlaylist(playlistId: String, shuffle: Boolean = false, startTrack: MetadataTrack? = null) {
+        val entries = fetchOfflinePlaylistTracks(playlistId)
+        if (entries.isEmpty()) return
+        val playShuffled = shuffle || audioPlayerQueue.isShuffling
+        val start = if (startTrack != null) {
+            entries.indexOfFirst { it.track.matchesTrack(startTrack) }.takeIf { it >= 0 } ?: return
+        } else if (playShuffled) Random.nextInt(entries.size) else 0
+        audioPlayerQueue.loadCollection(entries, start, QueueCollectionEntry.Playlist(playlistId), playShuffled)
+    }
+
+    private suspend fun fetchOfflinePlaylistTracks(playlistId: String): List<QueueEntry.StreamingTrack> {
+        val (_, tracks) = playlistRepository.getOfflinePlaylist(playlistId) ?: return emptyList()
+        return offlineEntries(tracks.map { it.track })
+    }
+
+    internal suspend fun offlineEntries(tracks: List<MetadataTrack>): List<QueueEntry.StreamingTrack> {
+        val paths = downloadManager.downloadedTrackPaths(tracks.map { it.id }.toSet())
+        return filterPlayable(tracks).filterIsInstance<QueueEntry.StreamingTrack>()
+            .mapNotNull { entry -> paths[entry.track.id]?.let { entry.copy(url = it) } }
     }
 
     suspend fun playSavedTracks(shuffle: Boolean = false) {

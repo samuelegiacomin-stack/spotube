@@ -15,12 +15,23 @@
 
 import SwiftUI
 import ComposeApp
+import Network
+
+private let connectivityMonitor: NWPathMonitor = {
+    let monitor = NWPathMonitor()
+    monitor.pathUpdateHandler = { path in
+        DeviceConnectivity.shared.setOnline(online: path.status == .satisfied)
+    }
+    monitor.start(queue: DispatchQueue(label: "org.spotube.connectivity"))
+    return monitor
+}()
 
 @main
 struct iOSApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
 
     init() {
+        _ = connectivityMonitor
         registerNativePlayerEngine()
         NativeDownloadRegistry.shared.engine = BackgroundDownloadEngine.shared
         IosApplicationBootstrap.shared.start()

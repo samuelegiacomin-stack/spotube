@@ -1162,5 +1162,6 @@
     <string name="playlist_membership_unconfirmed">Some changes could not be verified. Select Save to check again.</string>
     <string name="playlist_membership_unavailable">Could not check this playlist</string>
     <string name="playlist_membership_checking">Checking playlist…</string>
+    <string name="playlist_offline_not_available">Open this playlist online to make it available offline.</string>
     <string name="playlist_hide_recommendation">Not interested</string>
 </resources>

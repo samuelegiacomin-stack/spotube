@@ -23,7 +23,12 @@ import org.spotube.spotube.modules.blacklist.BlacklistRepository
 import org.spotube.spotube.modules.library.local_tracks.media.LocalMediaCacheRepository
 import org.spotube.spotube.modules.plugin.PluginProvider
 import org.spotube.spotube.modules.settings.SettingsProvider
+import org.spotube.spotube.PlatformType
+import org.spotube.spotube.getPlatform
+import org.spotube.spotube.core.network.DeviceConnectivity
 import org.spotube.spotube.core.server.PlaybackProxyEndpoint
+import org.spotube.spotube.core.server.StreamingUrlRepository
+import kotlinx.coroutines.withTimeoutOrNull
 import org.spotube.spotube.core.server.isPlaybackProxyUrl
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -73,6 +78,7 @@ class DeviceAudioPlayerQueue(
 
     private var isRestoringPersistedState = true
     private val restorationJob: Job
+    private val restoredTrackWarmup: Job
 
     // Eagerly: callers read `.value` (the stream proxy looks up the track it's asked to play,
     // Jam follows the room). With WhileSubscribed, `.value` went stale whenever nothing on
@@ -110,6 +116,22 @@ class DeviceAudioPlayerQueue(
                 logger.e(e) { "Could not restore persisted queue state" }
             } finally {
                 isRestoringPersistedState = false
+            }
+        }
+
+        restoredTrackWarmup = scope.launch {
+            if (getPlatform().type != PlatformType.IOS) return@launch
+            restorationJob.join()
+            if (!DeviceConnectivity.online.value) return@launch
+            val media = audioPlayer.currentMediaItemFlow.value ?: return@launch
+            val restored = entryByMediaUrl.value[media.url] as? QueueEntry.StreamingTrack ?: return@launch
+            if (!isPlaybackProxyUrl(media.url)) return@launch
+            try {
+                withTimeoutOrNull(7_500) { get<StreamingUrlRepository>().resolveStreamInfo(restored.track) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                logger.d { "Could not warm the restored track: " + error::class.simpleName }
             }
         }
 
@@ -462,6 +484,7 @@ class DeviceAudioPlayerQueue(
 
     /** An explicit selection wins over startup restoration, including a restore awaiting the server. */
     private suspend fun stopRestoration() {
+        restoredTrackWarmup.cancel()
         restorationJob.cancelAndJoin()
         // A job cancelled before it starts does not execute its finally block.
         isRestoringPersistedState = false

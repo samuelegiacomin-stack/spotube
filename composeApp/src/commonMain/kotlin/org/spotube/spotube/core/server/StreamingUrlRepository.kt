@@ -26,6 +26,7 @@ import org.spotube.plugin_interfaces.plugin_apis.metadata.track.MetadataTrack
 import org.spotube.spotube.core.audioplayer.AudioPlayerQueue
 import org.spotube.spotube.core.audioplayer.QueueEntry
 import org.spotube.spotube.core.di.injectLogger
+import org.spotube.spotube.core.zipline.PluginService
 import org.spotube.spotube.modules.plugin.AudioPluginSource
 import org.spotube.spotube.modules.settings.UserSettingsSource
 import kotlinx.coroutines.flow.filterNotNull
@@ -83,6 +84,9 @@ class StreamingUrlRepository(
 
     private val logger by injectLogger<StreamingUrlRepository>()
     private val streamUrlCacheMutex = Mutex()
+    // VLC can issue HEAD and GET together on its first open. Share the result without
+    // putting unrelated songs, or download requests, behind the same resolver.
+    private val playbackResolveLocks = List(64) { Mutex() }
     private val streamUrlCache = mutableMapOf<String, CachedStreamUrl>()
     private val alternativesCacheMutex = Mutex()
     private val alternativesCache = mutableMapOf<String, CachedAlternatives>()
@@ -115,10 +119,6 @@ class StreamingUrlRepository(
         val settings = settingsRepository.userSettings.value
         val preferredFormat = request?.format ?: settings.streamingMusicFormat
         val preferredQuality = request?.quality ?: settings.streamingMusicQuality
-        // The URL cache holds what *playback* resolved; a download with other prefs must not
-        // read it, nor replace it with a stream playback didn't ask for.
-        val useUrlCache = request == null
-
         // A built-in audio plugin is always selected, so null means plugins are still loading.
         // The player requests the restored queue's track right at startup; failing that request
         // leaves the item permanently failed (AVPlayer), so wait for the plugin instead.
@@ -131,6 +131,26 @@ class StreamingUrlRepository(
             logger.w { "No audio plugin selected while resolving stream for track $trackId" }
             return null
         }
+        if (request != null || forceRefresh) {
+            return resolveUsingPlugin(track, audioPlugin, preferredFormat, preferredQuality, forceRefresh, request)
+        }
+        val lock = playbackResolveLocks[trackId.hashCode().mod(playbackResolveLocks.size)]
+        return lock.withLock {
+            resolveUsingPlugin(track, audioPlugin, preferredFormat, preferredQuality, forceRefresh, request)
+        }
+    }
+
+    private suspend fun resolveUsingPlugin(
+        track: MetadataTrack,
+        audioPlugin: PluginService,
+        preferredFormat: AudioFormat,
+        preferredQuality: AudioQuality,
+        forceRefresh: Boolean,
+        request: StreamRequest?,
+    ): StreamInfo? {
+        val trackId = track.id
+        // Download preferences must not replace the playback cache.
+        val useUrlCache = request == null
         val resolvedContext = "${audioPlugin.pluginId}|$preferredFormat|$preferredQuality"
         logger.i {
             "[Resolve $trackId] '${track.title}' plugin=${audioPlugin.pluginId} forceRefresh=$forceRefresh " +

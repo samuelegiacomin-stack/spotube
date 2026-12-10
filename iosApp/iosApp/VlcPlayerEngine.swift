@@ -40,6 +40,7 @@ final class VlcPlayerEngine: NSObject, NativePlayerEngine, VLCMediaPlayerDelegat
     private var listener: NativePlayerListener?
     private var pendingListener: NativePlayerListener?
     private var released = false
+    private var hasLoadedMedia = false
 
     private var rate: Float = 1
     private var volumePercent: Int32 = 100
@@ -66,10 +67,13 @@ final class VlcPlayerEngine: NSObject, NativePlayerEngine, VLCMediaPlayerDelegat
             guard !self.released else { return }
             // Install the listener atomically with its player. An old player's event
             // between setListener and load must still target the old generation.
-            self.player.delegate = nil
-            self.player.stop()
-            self.player = VLCMediaPlayer()
-            self.player.delegate = self
+            if self.hasLoadedMedia {
+                self.player.delegate = nil
+                self.player.stop()
+                self.player = VLCMediaPlayer()
+                self.player.delegate = self
+            }
+            self.hasLoadedMedia = true
             self.listener = self.pendingListener
             self.lastReportedState = nil
             self.didFinishMedia = false

@@ -38,6 +38,7 @@ import org.spotube.spotube.core.remote.RemoteControlHandler
 import org.spotube.spotube.core.remote.RemoteControlService
 import org.spotube.spotube.core.remote.RemotePlaybackController
 import org.spotube.spotube.core.scrobble.ScrobbleManager
+import org.spotube.spotube.core.paths.Paths
 import org.spotube.spotube.core.playback.CollectionPlaybackHelper
 import org.spotube.spotube.core.server.AlternativeTracksRepository
 import org.spotube.spotube.core.server.CacheManager
@@ -77,6 +78,7 @@ import org.spotube.spotube.modules.lyrics.LyricsViewModel
 import org.spotube.spotube.modules.lyrics.LyricsRepository
 import org.spotube.spotube.modules.library.playlist.PlaylistPickerViewModel
 import org.spotube.spotube.modules.playlist.AddTracksToPlaylistViewModel
+import org.spotube.spotube.modules.playlist.OfflinePlaylistStore
 import org.spotube.spotube.modules.playlist.PlaylistRepository
 import org.spotube.spotube.modules.playlist.PlaylistViewModel
 import org.spotube.spotube.modules.plugin.AudioPluginSource
@@ -189,6 +191,7 @@ val sharedModules = module {
     viewModelOf(::DownloadsViewModel)
 
     // Playlist
+    single { OfflinePlaylistStore(get<Paths>()) }
     singleOf(::PlaylistRepository)
     viewModel { (playlistId: String) ->
         PlaylistViewModel(
@@ -276,7 +279,8 @@ val sharedModules = module {
             savedTracksRepository = get(),
             artistRepository = get(),
             audioPlayerQueue = get(),
-            blacklistRepository = get())
+            blacklistRepository = get(),
+            downloadManager = get())
     }
     singleOf(::MatchedTracksRepository) { bind<TrackSourceRepository>() }
     single {

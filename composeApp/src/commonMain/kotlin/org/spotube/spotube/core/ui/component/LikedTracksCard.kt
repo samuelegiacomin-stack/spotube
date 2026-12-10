@@ -45,13 +45,16 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import org.spotube.spotube.core.audioplayer.AudioPlayerInterface
 import org.spotube.spotube.core.audioplayer.AudioPlayerQueue
+import org.spotube.spotube.core.audioplayer.PlayerState
 import org.spotube.spotube.core.audioplayer.QueueCollectionEntry
 import org.spotube.spotube.core.navigation.NavigationCommands
 import org.spotube.spotube.core.navigation.Routes
 import org.spotube.spotube.resources.iconsax.Iconsax
 import org.spotube.spotube.resources.iconsax.IconsaxAddSquare
 import org.spotube.spotube.resources.iconsax.IconsaxPauseCircle
+import org.spotube.spotube.resources.iconsax.IconsaxShuffle
 import org.spotube.spotube.resources.iconsax.Play
 import org.jetbrains.compose.resources.painterResource
 import org.koin.compose.koinInject
@@ -79,8 +82,12 @@ fun LikedTracksCard(
     listMode: Boolean = false
 ) {
     val currentCollectionEntry by audioPlayerQueue.currentCollectionEntryFlow.collectAsStateWithLifecycle()
+    val player: AudioPlayerInterface = koinInject()
+    val playerState by player.playerStateFlow.collectAsStateWithLifecycle()
+    val shuffleEnabled by player.shuffleModeFlow.collectAsStateWithLifecycle()
     val busyCollections by remotePlaybackController.busyCollections.collectAsStateWithLifecycle()
-    val isPlaying = currentCollectionEntry is QueueCollectionEntry.SavedTracks
+    val isCurrent = currentCollectionEntry is QueueCollectionEntry.SavedTracks
+    val isPlaying = isCurrent && (playerState == PlayerState.PLAYING || playerState == PlayerState.BUFFERING)
     val title = stringResource(Res.string.media_liked_tracks)
     val playLoading = CollectionPlaybackKey(
         RemoteCollectionType.SavedTracks, SAVED_TRACKS_COLLECTION_ID, PlaybackDestinationAction.Play
@@ -91,8 +98,31 @@ fun LikedTracksCard(
     val onPlay = {
         remotePlaybackController.requestCollectionPlay(RemoteCollectionType.SavedTracks, SAVED_TRACKS_COLLECTION_ID, title)
     }
+    val shuffleLoading = CollectionPlaybackKey(
+        RemoteCollectionType.SavedTracks, SAVED_TRACKS_COLLECTION_ID, PlaybackDestinationAction.Play, shuffle = true
+    ) in busyCollections
+    val onShuffle = {
+        remotePlaybackController.requestCollectionPlay(
+            RemoteCollectionType.SavedTracks, SAVED_TRACKS_COLLECTION_ID, title, shuffle = true
+        )
+    }
     val onAddToQueue = {
         remotePlaybackController.requestCollectionAddToQueue(RemoteCollectionType.SavedTracks, SAVED_TRACKS_COLLECTION_ID, title)
+    }
+    val shuffleAction: @Composable (androidx.compose.ui.unit.Dp) -> Unit = { size ->
+        MillenniumIconButton(
+            onClick = onShuffle,
+            loading = shuffleLoading,
+            modifier = Modifier.size(size),
+            style = if (isCurrent && shuffleEnabled) MillenniumIconButtonStyle.Primary
+                else MillenniumIconButtonStyle.Secondary,
+        ) {
+            MillenniumIcon(
+                imageVector = Iconsax.IconsaxShuffle,
+                contentDescription = stringResource(Res.string.collection_details_shuffle_play),
+                modifier = Modifier.size(16.dp),
+            )
+        }
     }
     val subtitle = stringResource(Res.string.media_saved_songs)
     if (listMode) {
@@ -107,6 +137,7 @@ fun LikedTracksCard(
             sharedElementKey = "saved_tracks_art",
             playLoading = playLoading,
             addToQueueLoading = addToQueueLoading,
+            trailingContent = { shuffleAction(40.dp) },
             artwork = {
                 Image(
                     painterResource(Res.drawable.liked_tracks),
@@ -148,7 +179,7 @@ fun LikedTracksCard(
                     modifier = Modifier.fillMaxWidth().aspectRatio(1f).padding(8.dp),
                     contentAlignment = Alignment.BottomEnd
                 ) {
-                    if (isHovered || touchInput || isPlaying || playLoading || addToQueueLoading) {
+                    if (isHovered || touchInput || isPlaying || playLoading || addToQueueLoading || shuffleLoading) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier.padding(4.dp)
@@ -165,6 +196,8 @@ fun LikedTracksCard(
                                     modifier = Modifier.size(16.dp)
                                 )
                             }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            shuffleAction(30.dp)
                             Spacer(modifier = Modifier.height(8.dp))
                             MillenniumIconButton(
                                 onClick = onPlay,

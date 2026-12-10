@@ -982,5 +982,6 @@
     <string name="playlist_membership_unconfirmed">Alcune modifiche sono da verificare. Tocca Salva per riprovare.</string>
     <string name="playlist_membership_unavailable">Verifica della playlist non riuscita</string>
     <string name="playlist_membership_checking">Verifica della playlist…</string>
+    <string name="playlist_offline_not_available">Apri questa playlist con una connessione per ritrovarla anche offline.</string>
     <string name="playlist_hide_recommendation">Non mi interessa</string>
 </resources>

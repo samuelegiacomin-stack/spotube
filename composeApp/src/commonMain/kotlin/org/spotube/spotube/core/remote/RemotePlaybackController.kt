@@ -26,6 +26,7 @@ import spotube.composeapp.generated.resources.player_playback_failed
 import org.spotube.spotube.core.audioplayer.QueueEntry
 import org.spotube.spotube.core.jam.JamRole
 import org.spotube.spotube.core.jam.JamRoomService
+import org.spotube.spotube.core.network.DeviceConnectivity
 import org.spotube.spotube.core.playback.CollectionPlaybackHelper
 import org.spotube.spotube.modules.blacklist.BlacklistRepository
 import kotlinx.coroutines.CoroutineScope
@@ -172,12 +173,17 @@ class RemotePlaybackController(
         request(PlaybackDestinationRequest.Collection(title, PlaybackDestinationAction.Play, type, id, startTrack, shuffle))
     }
 
-    fun togglePlaylistPlayback(id: String, title: String) {
-        if (!audioPlayerQueue.isPlaylistPlaying(id)) {
+    fun togglePlaylistPlayback(id: String, title: String, offline: Boolean = !DeviceConnectivity.online.value) {
+        if (!offline && !audioPlayerQueue.isPlaylistPlaying(id)) {
             requestCollectionPlay(RemoteCollectionType.Playlist, id, title)
             return
         }
         scope.launch {
+            if (offline && (!audioPlayerQueue.isPlaylistPlaying(id) ||
+                    audioPlayerQueue.getQueue().any { !it.url.startsWith("/") })) {
+                collectionPlaybackHelper.playOfflinePlaylist(id)
+                return@launch
+            }
             if (audioPlayer.playerStateFlow.value in setOf(
                 org.spotube.spotube.core.audioplayer.PlayerState.PLAYING,
                 org.spotube.spotube.core.audioplayer.PlayerState.BUFFERING)) {
@@ -290,7 +296,7 @@ class RemotePlaybackController(
     // ---------- Internals ----------
 
     private fun request(request: PlaybackDestinationRequest) {
-        if (isRemoteConnected()) {
+        if (DeviceConnectivity.online.value && isRemoteConnected()) {
             _pendingRequest.value = request
         } else {
             executeLocally(request)

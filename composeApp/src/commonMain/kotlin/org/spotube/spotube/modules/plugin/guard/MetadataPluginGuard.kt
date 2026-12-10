@@ -42,6 +42,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.composeunstyled.Text
+import org.spotube.spotube.core.network.DeviceConnectivity
 import org.spotube.spotube.core.ui.component.ApplicationMainBar
 import org.spotube.spotube.core.ui.component.LoginRequiredDisplay
 import org.spotube.spotube.modules.plugin.MetadataAuthViewModel
@@ -87,10 +88,16 @@ fun MetadataPluginGuard(
     backButton: Boolean = false,
     showTopBar: Boolean = true,
     requireLogin: Boolean = false,
+    allowOffline: Boolean = false,
     viewModel: MetadataPluginGuardViewModel = koinViewModel(),
     authViewModel: MetadataAuthViewModel = koinViewModel(),
     content: @Composable () -> Unit
 ) {
+    val online by DeviceConnectivity.online.collectAsStateWithLifecycle()
+    if (allowOffline && !online) {
+        content()
+        return
+    }
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val authState by authViewModel.uiState.collectAsStateWithLifecycle()
 

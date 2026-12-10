@@ -136,7 +136,7 @@ val navigationModule = module {
     }
     navigation<Routes.WebView> {}
     navigation<Routes.Playlist> {
-        MetadataPluginGuard(backButton = true) {
+        MetadataPluginGuard(backButton = true, allowOffline = true) {
             PlaylistScreen(
                 playlistId = it.playlistId,
                 viewModel = koinViewModel(

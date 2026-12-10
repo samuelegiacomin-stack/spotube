@@ -18,6 +18,8 @@
 package org.spotube.spotube.modules.playlist
 
 import androidx.lifecycle.ViewModel
+import org.spotube.spotube.PlatformType
+import org.spotube.spotube.getPlatform
 import androidx.lifecycle.viewModelScope
 import org.spotube.plugin_interfaces.plugin_apis.metadata.common.PaginationStrategy
 import org.spotube.plugin_interfaces.plugin_apis.metadata.playlist.MetadataPlaylist
@@ -39,6 +41,11 @@ import org.spotube.spotube.modules.downloads.CollectionDownloadService
 import org.spotube.spotube.modules.library.LibraryRepository
 import org.spotube.spotube.modules.saved_tracks.SavedTracksRepository
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.flowOf
+import org.spotube.spotube.core.network.DeviceConnectivity
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -46,7 +53,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
@@ -64,6 +70,7 @@ import org.koin.core.component.KoinComponent
 import org.spotube.spotube.core.i18n.getString
 import spotube.composeapp.generated.resources.Res
 import spotube.composeapp.generated.resources.common_unknown_error
+import spotube.composeapp.generated.resources.playlist_offline_not_available
 
 sealed interface PlaylistScreenState {
     data object Loading : PlaylistScreenState
@@ -75,13 +82,16 @@ sealed interface PlaylistScreenState {
         val tracksByAddedAt: List<MetadataTrack>?
         val nextPagination: PaginationStrategy?
         val isSaving: Boolean
+        val isOffline: Boolean
 
         data class Loaded(
             override val playlist: MetadataPlaylist? = null,
             override val isSaved: Boolean = false,
             val trackEntries: List<PlaylistTrackEntry> = emptyList(),
             override val nextPagination: PaginationStrategy? = null,
-            override val isSaving: Boolean = false) : Data {
+            override val isSaving: Boolean = false,
+            override val isOffline: Boolean = false,
+        ) : Data {
             override val tracks = trackEntries.map { it.track }
             override val tracksByAddedAt = trackEntries.recentlyAddedTracks()
         }
@@ -111,6 +121,12 @@ class PlaylistViewModel(
     private var completeTracksJob: Job? = null
     private val _state = MutableStateFlow<PlaylistScreenState>(PlaylistScreenState.Loading)
     val uiState: StateFlow<PlaylistScreenState> = _state.asStateFlow()
+    val unavailableTrackIds = combine(_state, downloadManager.completedTrackIds) { state, completed ->
+        val data = state as? PlaylistScreenState.Data
+        if (data?.isOffline == true) {
+            data.tracks.mapNotNull { track -> track.id.takeUnless(completed::contains) }.toSet()
+        } else emptySet()
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
     private val downloadCollectionId = "playlist:$playlistId"
     val downloadProgress = collectionDownloads.observe(downloadCollectionId)
         .stateIn(viewModelScope, SharingStarted.Eagerly,
@@ -161,14 +177,15 @@ class PlaylistViewModel(
             }
         }
         viewModelScope.launch {
-            repository.pluginManager.selectedMetadataPlugin
-                .filterNotNull()
-                .flatMapLatest { it.loggedInFlow }
-                .distinctUntilChanged()
-                .collect {
-                    loadInitialData()
-                    loadCurrentUser()
-                }
+            combine(
+                DeviceConnectivity.online,
+                repository.pluginManager.selectedMetadataPlugin
+                    .flatMapLatest { it?.loggedInFlow ?: flowOf(false) }
+                    .distinctUntilChanged(),
+            ) { online, _ -> online }.collectLatest { online ->
+                loadInitialData()
+                if (online) loadCurrentUser() else _currentUserId.value = null
+            }
         }
         blacklistRepository.blacklistedTracks
             .onEach { tracks -> _blacklistedTrackIds.value = tracks.map { it.id }.toSet() }
@@ -191,8 +208,17 @@ class PlaylistViewModel(
         completeTracksJob?.cancel()
         _state.value = PlaylistScreenState.Loading
         try {
-            val playlistInfo = repository.getPlaylistInfo(playlistId)
-            val tracksResult = repository.getPlaylistTracks(playlistId)?.withPlaylistDates()
+            if (!DeviceConnectivity.online.value) {
+                if (!loadOffline(generation) && generation == dataGeneration) {
+                    _state.value = PlaylistScreenState.Error(getString(Res.string.playlist_offline_not_available))
+                }
+                return
+            }
+            val (playlistInfo, tracksResult) = coroutineScope {
+                val info = async { repository.getPlaylistInfo(playlistId) }
+                val tracks = async { repository.getPlaylistTracks(playlistId)?.withPlaylistDates() }
+                info.await() to tracks.await()
+            }
             if (generation != dataGeneration) return
             _state.value = PlaylistScreenState.Data.Loaded(
                 playlist = playlistInfo?.first,
@@ -200,16 +226,39 @@ class PlaylistViewModel(
                 trackEntries = tracksResult?.items.orEmpty(),
                 nextPagination = tracksResult?.nextPagination)
             // Complete in the background so search and reverse order include the tail.
-            loadCompleteTracks()
+            val initial = _state.value as? PlaylistScreenState.Data.Loaded
+            if (initial != null && tracksResult != null) {
+                saveOffline(initial)
+                if (generation == dataGeneration) loadCompleteTracks()
+            }
             tracksResult?.items?.let { savedTracksRepository.isSavedTracks(it.map { item -> item.track.id }) }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
             if (generation == dataGeneration) {
                 logger.e(error) { "Failed to load playlist" }
-                _state.value = PlaylistScreenState.Error(error.message ?: getString(Res.string.common_unknown_error))
+                if (!loadOffline(generation) && generation == dataGeneration) {
+                    _state.value = PlaylistScreenState.Error(error.message ?: getString(Res.string.common_unknown_error))
+                }
             }
         }
+    }
+
+    private suspend fun loadOffline(generation: Long): Boolean {
+        val (playlist, entries) = repository.getOfflinePlaylist(playlistId) ?: return false
+        if (generation != dataGeneration) return false
+        _state.value = PlaylistScreenState.Data.Loaded(
+            playlist = playlist,
+            trackEntries = entries,
+            isOffline = true,
+        )
+        return true
+    }
+
+    private suspend fun saveOffline(data: PlaylistScreenState.Data.Loaded) {
+        if (getPlatform().type != PlatformType.IOS) return
+        val playlist = data.playlist ?: return
+        repository.saveOfflinePlaylist(playlist, data.trackEntries, data.nextPagination == null)
     }
 
     suspend fun loadMoreTracks() {
@@ -221,8 +270,10 @@ class PlaylistViewModel(
             val result = checkNotNull(repository.getPlaylistTracks(playlistId, pagination)).withPlaylistDates()
             if (generation != dataGeneration) return
             val latest = _state.value as? PlaylistScreenState.Data ?: return
-            _state.value = current.copy(trackEntries = current.trackEntries + result.items, nextPagination = result.nextPagination,
-                isSaving = latest.isSaving)
+            val updated = current.copy(trackEntries = current.trackEntries + result.items,
+                nextPagination = result.nextPagination, isSaving = latest.isSaving)
+            _state.value = updated
+            saveOffline(updated)
             savedTracksRepository.isSavedTracks(result.items.map { it.track.id })
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -242,14 +293,16 @@ class PlaylistViewModel(
                 val entries = loadCollectionPages { repository.getPlaylistTracks(playlistId, it)?.withPlaylistDates() }
                 if (generation == dataGeneration) {
                     val latest = _state.value as? PlaylistScreenState.Data ?: return@launch
-                    _state.value = current.copy(trackEntries = entries, nextPagination = null, isSaving = latest.isSaving)
+                    val updated = current.copy(trackEntries = entries, nextPagination = null, isSaving = latest.isSaving)
+                    _state.value = updated
+                    saveOffline(updated)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
                 logger.e(error) { "Failed to complete playlist search" }
                 if (generation == dataGeneration) {
-                    _state.value = PlaylistScreenState.Error(error.message ?: getString(Res.string.common_unknown_error))
+                    _state.value = current
                 }
             }
         }
@@ -287,19 +340,32 @@ class PlaylistViewModel(
         }
     }
 
-    fun playPlaylist() {
-        val title = (_state.value as? PlaylistScreenState.Data)?.playlist?.title ?: "Playlist"
-        remotePlaybackController.requestCollectionPlay(RemoteCollectionType.Playlist, playlistId, title)
-    }
+    fun playPlaylist() = requestPlaylistPlay()
 
-    fun shufflePlayPlaylist() {
-        val title = (_state.value as? PlaylistScreenState.Data)?.playlist?.title ?: "Playlist"
-        remotePlaybackController.requestCollectionPlay(RemoteCollectionType.Playlist, playlistId, title, shuffle = true)
+    fun shufflePlayPlaylist() = requestPlaylistPlay(shuffle = true)
+
+    private fun requestPlaylistPlay(shuffle: Boolean = false, startTrack: MetadataTrack? = null) {
+        val current = _state.value as? PlaylistScreenState.Data
+        val title = current?.playlist?.title ?: "Playlist"
+        if (!shuffle && startTrack == null) {
+            remotePlaybackController.togglePlaylistPlayback(
+                playlistId, title, offline = current?.isOffline == true || !DeviceConnectivity.online.value)
+        } else if (current?.isOffline == true) {
+            viewModelScope.launch { playbackHelper.playOfflinePlaylist(playlistId, shuffle, startTrack) }
+        } else {
+            remotePlaybackController.requestCollectionPlay(
+                RemoteCollectionType.Playlist, playlistId, title, startTrack = startTrack, shuffle = shuffle,
+            )
+        }
     }
 
     fun addPlaylistToQueue() {
-        val title = (_state.value as? PlaylistScreenState.Data)?.playlist?.title ?: "Playlist"
-        remotePlaybackController.requestCollectionAddToQueue(RemoteCollectionType.Playlist, playlistId, title)
+        val current = _state.value as? PlaylistScreenState.Data
+        if (current?.isOffline == true) {
+            viewModelScope.launch { playbackHelper.addPlaylistToQueue(playlistId, offline = true) }
+            return
+        }
+        remotePlaybackController.requestCollectionAddToQueue(RemoteCollectionType.Playlist, playlistId, current?.playlist?.title ?: "Playlist")
     }
 
     fun playPlaylistNext() {
@@ -307,14 +373,7 @@ class PlaylistViewModel(
         remotePlaybackController.requestCollectionPlayNext(RemoteCollectionType.Playlist, playlistId, title)
     }
 
-    fun playPlaylistFromTrack(track: MetadataTrack) {
-        val title = (_state.value as? PlaylistScreenState.Data)?.playlist?.title ?: "Playlist"
-        remotePlaybackController.requestCollectionPlay(
-            type = RemoteCollectionType.Playlist,
-            id = playlistId,
-            title = title,
-            startTrack = track)
-    }
+    fun playPlaylistFromTrack(track: MetadataTrack) = requestPlaylistPlay(startTrack = track)
 
     fun refresh() {
         viewModelScope.launch {
@@ -349,19 +408,35 @@ class PlaylistViewModel(
 
     fun handleTrackOptionsAction(track: MetadataTrack, action: TrackOptionsAction) {
         viewModelScope.launch {
+            val isOffline = (_state.value as? PlaylistScreenState.Data)?.isOffline == true
             when (action) {
                 TrackOptionsAction.HideRecommendation -> {
                     val current = _state.value as? PlaylistScreenState.Data ?: return@launch
                     if (current.playlist?.isSpotifyDiscoverWeekly() == true) {
                         repository.hideRecommendation(playlistId, track.id)
-                        loadInitialData()
+                        dataGeneration++
+                        completeTracksJob?.cancel()
+                        val loaded = when (current) {
+                            is PlaylistScreenState.Data.Loaded -> current
+                            is PlaylistScreenState.Data.LoadingMore -> current.data
+                        }
+                        val updated = loaded.copy(trackEntries = loaded.trackEntries.filterNot { it.track.id == track.id })
+                        _state.value = updated
+                        if (!updated.isOffline) loadCompleteTracks()
                     }
                 }
                 is TrackOptionsAction.StartRadio -> {}
-                TrackOptionsAction.PlayNext -> remotePlaybackController.requestTrackPlayNext(track)
+                TrackOptionsAction.PlayNext -> {
+                    if (isOffline) {
+                        val entries = playbackHelper.offlineEntries(listOf(track))
+                        if (entries.isNotEmpty()) audioPlayerQueue.addAllAfterCurrent(entries)
+                    } else remotePlaybackController.requestTrackPlayNext(track)
+                }
 
                 is TrackOptionsAction.AddToQueue -> {
-                    remotePlaybackController.requestTrackAddToQueue(track)
+                    if (isOffline) playbackHelper.offlineEntries(listOf(track)).firstOrNull()
+                        ?.let { audioPlayerQueue.addToQueue(it) }
+                    else remotePlaybackController.requestTrackAddToQueue(track)
                 }
 
                 is TrackOptionsAction.AddToJam -> {
@@ -421,8 +496,17 @@ class PlaylistViewModel(
     }
 
     fun downloadPlaylist() {
+        val playlist = (_state.value as? PlaylistScreenState.Data)?.playlist
+        val offlineEntries = mutableListOf<PlaylistTrackEntry>()
         collectionDownloads.downloadAll(downloadCollectionId) { pagination ->
-            repository.getPlaylistTracks(playlistId, pagination)
+            val page = repository.getPlaylistTracks(playlistId, pagination)
+            if (getPlatform().type == PlatformType.IOS && playlist != null && page != null) {
+                offlineEntries.addAll(page.withPlaylistDates().items)
+                if (page.nextPagination == null) {
+                    repository.saveOfflinePlaylist(playlist, offlineEntries, complete = true)
+                }
+            }
+            page
         }
     }
 

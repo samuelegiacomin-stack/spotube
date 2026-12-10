@@ -8,6 +8,7 @@ import org.spotube.plugin_interfaces.plugin_apis.metadata.track.MetadataTrack
 import org.spotube.spotube.core.audioplayer.QueueEntry
 import org.spotube.spotube.modules.settings.UserSettings
 import co.touchlab.kermit.Logger
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
@@ -178,6 +179,24 @@ class StreamingUrlRepositoryBehaviorTest {
         val h = Harness()
         h.selectPlugin("pluginA")
         assertNull(h.repository.resolveStreamInfo(trackId = "not-queued"))
+    }
+
+    @Test
+    fun concurrentPlaybackProbesResolveTheTrackOnlyOnce() = runTest {
+        val h = Harness()
+        val t = track("cold-start")
+        val plugin = h.selectPlugin("pluginA")
+        plugin.audioAPI.onGetStreamsByTrack = {
+            delay(100)
+            listOf(streamedSource("src", listOf(stream("https://example.com/cold.opus"))))
+        }
+
+        val head = async { h.repository.resolveStreamInfo(t) }
+        val get = async { h.repository.resolveStreamInfo(t) }
+
+        assertEquals("https://example.com/cold.opus", head.await()?.url)
+        assertEquals("https://example.com/cold.opus", get.await()?.url)
+        assertEquals(1, plugin.audioAPI.getStreamsByTrackCallCount)
     }
 
     // ---------- in-memory URL cache ----------

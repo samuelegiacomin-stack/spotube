@@ -42,6 +42,7 @@ class PlaylistRepository(
     val pluginManager: PluginManager,
     private val libraryRepository: LibraryRepository,
     private val database: Database,
+    private val offlineStore: OfflinePlaylistStore,
 ) {
     val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
 
@@ -105,6 +106,19 @@ class PlaylistRepository(
             val hidden = database.settingsDataStore.data.first()[hiddenTracksKey(playlistId)].orEmpty()
             page.withoutHiddenRecommendations(hidden)
         }
+
+    internal suspend fun saveOfflinePlaylist(
+        playlist: MetadataPlaylist,
+        entries: List<PlaylistTrackEntry>,
+        complete: Boolean,
+    ) = offlineStore.save(playlist, entries, complete)
+
+    internal suspend fun getOfflinePlaylist(playlistId: String): Pair<MetadataPlaylist, List<PlaylistTrackEntry>>? {
+        val (playlist, snapshot) = offlineStore.load(playlistId) ?: return null
+        val hidden = database.settingsDataStore.data.first()[hiddenTracksKey(playlistId)].orEmpty()
+        val page = PaginationResult(snapshot.items, snapshot.items.size, null, snapshot.addedAt)
+        return playlist to page.withoutHiddenRecommendations(hidden).withPlaylistDates().items
+    }
 
     suspend fun hideRecommendation(playlistId: String, trackId: String) {
         val key = hiddenTracksKey(playlistId)
